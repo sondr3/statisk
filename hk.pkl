@@ -1,0 +1,26 @@
+amends "package://github.com/jdx/hk/releases/download/v1.49.0/hk@1.49.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v1.49.0/hk@1.49.0#/Builtins.pkl"
+
+local linters = new Mapping<String, Step> {
+    ["cargo-fmt"] = (Builtins.cargo_fmt) {
+        check = "cargo +nightly fmt --check"
+        fix = "cargo +nightly fmt"
+    }
+    ["cargo-check"] = Builtins.cargo_check
+    ["cargo-clippy"] = Builtins.cargo_clippy
+}
+
+hooks {
+    ["pre-commit"] {
+        fix = true
+        stash = "git"
+        steps = linters
+    }
+    ["fix"] {
+        fix = true
+        steps = linters
+    }
+    ["check"] {
+        steps = linters
+    }
+}
