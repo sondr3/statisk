@@ -26,9 +26,13 @@ pub fn folder(folder: &Path) -> Result<()> {
         let mut brotli_encoder = CompressorWriter::with_params(Vec::new(), 4096, &brotli_params);
         brotli_encoder.write_all(&content)?;
 
-        std::fs::write(gzip, gzipped).context("Failed to write compressed file")?;
-        std::fs::write(brotli, brotli_encoder.into_inner())
-            .context("Failed to write compressed file")
+        let zstd = append_extension(&f, "zst");
+        let mut zstd_encoder = zstd::stream::Encoder::new(Vec::new(), 19).unwrap();
+        zstd_encoder.write_all(&content)?;
+
+        std::fs::write(gzip, gzipped).context("Failed to write gzipped file")?;
+        std::fs::write(brotli, brotli_encoder.into_inner()).context("Failed to write brotli file")?;
+        std::fs::write(zstd, zstd_encoder.finish()?).context("failed to write zstd file")
     })
 }
 
