@@ -62,7 +62,7 @@ fn main() -> Result<()> {
     };
 
     let paths = Paths::new(&root);
-    let config = match StatiskConfig::from_path(&paths.root.join("statisk.toml"), mode) {
+    let config = match StatiskConfig::from_path(&paths.root.join("statisk.kdl"), mode) {
         Ok(config) => config,
         Err(err) => bail!("could not read config: {:?}", err),
     };

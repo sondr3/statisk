@@ -27,7 +27,7 @@ pub struct Author {
 impl StatiskConfig {
     pub fn from_path(path: &Path, mode: BuildMode) -> Result<StatiskConfig> {
         let content = read_to_string(path)?;
-        let mut config: StatiskConfig = toml::from_str(&content)?;
+        let mut config: StatiskConfig = kdl::de::from_str(&content)?;
         if mode.normal() {
             config.url = Url::parse("http://localhost:3000")?;
         }
