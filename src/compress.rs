@@ -31,7 +31,8 @@ pub fn folder(folder: &Path) -> Result<()> {
         zstd_encoder.write_all(&content)?;
 
         std::fs::write(gzip, gzipped).context("Failed to write gzipped file")?;
-        std::fs::write(brotli, brotli_encoder.into_inner()).context("Failed to write brotli file")?;
+        std::fs::write(brotli, brotli_encoder.into_inner())
+            .context("Failed to write brotli file")?;
         std::fs::write(zstd, zstd_encoder.finish()?).context("failed to write zstd file")
     })
 }

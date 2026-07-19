@@ -20,6 +20,7 @@ use std::{env::current_dir, fs, thread, time::Instant};
 use anyhow::{Result, bail};
 use clap::{CommandFactory, Parser};
 use time::UtcOffset;
+use tokio::sync::broadcast;
 use tracing_subscriber::{
     EnvFilter, fmt::time::OffsetTime, layer::SubscriberExt, util::SubscriberInitExt,
 };
@@ -28,7 +29,7 @@ use crate::{
     build_mode::BuildMode,
     cli::{Cmds, Options, print_completion},
     context::Context,
-    events::EventSender,
+    events::Event,
     paths::Paths,
     render::Renderer,
     statisk_config::StatiskConfig,
@@ -36,7 +37,8 @@ use crate::{
     watcher::start_live_reload,
 };
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     let opts = Options::parse();
 
     let offset = UtcOffset::current_local_offset().map_or(UtcOffset::UTC, |o| o);
@@ -86,10 +88,10 @@ fn main() -> Result<()> {
 
     let now = Instant::now();
 
-    let events = EventSender::new();
+    let (tx, _) = broadcast::channel::<Event>(16);
     let templates = Templates::new(&paths.templates)?;
     let renderer = Renderer::new(&paths.out);
-    let mut context = Context::new(templates, config, renderer, mode, events.clone());
+    let mut context = Context::new(templates, config, renderer, mode, tx.clone());
     context.collect(&paths)?;
 
     if matches!(opts.cmd, None | Some(Cmds::Dev | Cmds::Build)) {
@@ -114,7 +116,7 @@ fn main() -> Result<()> {
             let watcher = thread::spawn(move || start_live_reload(&paths, &context));
 
             tracing::info!("serving site at http://localhost:3000/...");
-            server::create(&root, events.clone());
+            server::create(&root, tx).await?;
 
             watcher.join().unwrap();
         }
@@ -128,7 +130,7 @@ fn main() -> Result<()> {
         }
         Some(Cmds::Serve) => {
             tracing::info!("serving site at http://localhost:3000/...");
-            server::create(&paths.out, events.clone());
+            server::create(&paths.out, tx).await?;
         }
         Some(Cmds::Completion { .. }) => unreachable!(),
     }
