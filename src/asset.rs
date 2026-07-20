@@ -1,6 +1,7 @@
 use std::{
     fs::read_to_string,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 use anyhow::Result;
@@ -32,6 +33,8 @@ pub struct Asset {
     pub content: String,
 }
 
+static FP: LazyLock<FileProvider> = LazyLock::new(FileProvider::new);
+
 impl Asset {
     pub fn _from_path(path: &Path) -> Result<Self> {
         let content = read_to_string(path)?;
@@ -45,8 +48,7 @@ impl Asset {
     }
 
     pub fn build_css(path: &Path, mode: BuildMode) -> Result<Self> {
-        let fs = Box::leak(Box::new(FileProvider::new()));
-        let mut bundler = Bundler::new(fs, None, ParserOptions::default());
+        let mut bundler = Bundler::new(&*FP, None, ParserOptions::default());
         let stylesheet = bundler.bundle(path)?;
         let css = stylesheet.to_css(PrinterOptions::default())?;
         let source_name = path
