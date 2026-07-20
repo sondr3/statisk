@@ -25,7 +25,7 @@ pub fn js(content: &str, kind: Option<SourceType>) -> String {
         mangle: Some(MangleOptions::default()),
         compress: Some(CompressOptions::default()),
     };
-    let ret = Minifier::new(options).build(&allocator, &mut program);
+    let ret = Minifier::new(options).minify(&allocator, &mut program);
     Codegen::new()
         .with_options(CodegenOptions::minify())
         .with_scoping(ret.scoping)
