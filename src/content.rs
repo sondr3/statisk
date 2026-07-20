@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use minijinja::{context, value::Value};
 use serde::Serialize;
 
@@ -62,8 +62,7 @@ impl Content {
                 (fm, file.clone())
             }
             _ => {
-                let (frontmatter, content) = split_frontmatter(&file)
-                    .ok_or(anyhow!("Could not find content or frontmatter"))?;
+                let (frontmatter, content) = split_frontmatter(&file);
                 let frontmatter = match (kind, frontmatter) {
                     (ContentType::XML, None) => Frontmatter::empty(),
                     (_, Some(fm)) => Frontmatter::deserialize(&fm)?,

@@ -23,17 +23,15 @@ pub fn unprefixed_parent(path: &Path, root: impl AsRef<Path>) -> Option<String> 
         .map(|f| f.to_owned().to_string_lossy().to_string())
 }
 
-pub fn split_frontmatter(content: &str) -> Option<(Option<String>, String)> {
-    match content
-        .split("+++")
-        .map(str::trim)
-        .filter(|e| !e.is_empty())
-        .collect::<Vec<_>>()[..]
+pub fn split_frontmatter(content: &str) -> (Option<String>, String) {
+    let content = content.trim_start();
+    if let Some(content) = content.strip_prefix("+++")
+        && let Some((fm, content)) = content.split_once("+++")
     {
-        [frontmatter, content] => Some((Some(frontmatter.to_string()), content.to_string())),
-        [content] => Some((None, content.to_string())),
-        _ => None,
+        return (Some(fm.to_string()), content.to_string());
     }
+
+    (None, content.to_string())
 }
 
 pub fn is_file(entry: &DirEntry) -> bool {
