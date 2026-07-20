@@ -7,7 +7,6 @@ mod context;
 mod events;
 mod frontmatter;
 mod minify;
-mod paths;
 mod render;
 mod server;
 mod statisk_config;
@@ -30,7 +29,6 @@ use crate::{
     cli::{Cmds, Options, print_completion},
     context::Context,
     events::Event,
-    paths::Paths,
     render::Renderer,
     statisk_config::StatiskConfig,
     templating::Templates,
@@ -63,8 +61,7 @@ async fn main() -> Result<()> {
         Some(Cmds::Build | Cmds::Serve) => BuildMode::Optimized,
     };
 
-    let paths = Paths::new(&root);
-    let config = match StatiskConfig::from_path(&paths.root.join("statisk.kdl"), mode) {
+    let config = match StatiskConfig::from_path(&root, mode) {
         Ok(config) => config,
         Err(err) => bail!("could not read config: {:?}", err),
     };
@@ -89,15 +86,15 @@ async fn main() -> Result<()> {
     let now = Instant::now();
 
     let (tx, _) = broadcast::channel::<Event>(16);
-    let templates = Templates::new(&paths.templates)?;
-    let renderer = Renderer::new(&paths.out);
-    let mut context = Context::new(templates, config, renderer, mode, tx.clone());
-    context.collect(&paths)?;
+    let templates = Templates::new(&config.paths.templates)?;
+    let renderer = Renderer::new(&config.paths.out);
+    let mut context = Context::new(templates, config.clone(), renderer, mode, tx.clone());
+    context.collect(&config.paths)?;
 
     if matches!(opts.cmd, None | Some(Cmds::Dev | Cmds::Build)) {
-        if paths.out.exists() {
+        if config.paths.out.exists() {
             tracing::debug!("Removing out directory");
-            fs::remove_dir_all(&paths.out)?;
+            fs::remove_dir_all(&config.paths.out)?;
         }
 
         context.build()?;
@@ -112,8 +109,8 @@ async fn main() -> Result<()> {
 
     match opts.cmd {
         None | Some(Cmds::Dev) => {
-            let root = paths.out.clone();
-            let watcher = thread::spawn(move || start_live_reload(&paths, &context));
+            let root = config.paths.out.clone();
+            let watcher = thread::spawn(move || start_live_reload(&config.paths, &context));
 
             tracing::info!("serving site at http://localhost:3000/...");
             server::create(&root, tx).await?;
@@ -123,14 +120,14 @@ async fn main() -> Result<()> {
         Some(Cmds::Build) => {
             let now = Instant::now();
 
-            compress::folder(&paths.out)?;
+            compress::folder(&config.paths.out)?;
 
             let done = now.elapsed();
             tracing::info!("Finished compressing output in {:?}ms", done.as_millis());
         }
         Some(Cmds::Serve) => {
             tracing::info!("serving site at http://localhost:3000/...");
-            server::create(&paths.out, tx).await?;
+            server::create(&config.paths.out, tx).await?;
         }
         Some(Cmds::Completion { .. }) => unreachable!(),
     }

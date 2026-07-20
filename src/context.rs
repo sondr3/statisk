@@ -10,12 +10,13 @@ use crate::{
     asset::{Asset, PublicFile, is_buildable_css_file, is_js},
     content::{Content, ContentType},
     events::Event,
-    paths::{LIVERELOAD_JS, Paths},
     render::Renderer,
-    statisk_config::StatiskConfig,
+    statisk_config::{SitePaths, StatiskConfig},
     templating::{Templates, is_page, is_partial},
     utils::{find_files, is_file},
 };
+
+const LIVERELOAD_JS: &str = include_str!("livereload.js");
 
 pub struct Context {
     pub config: StatiskConfig,
@@ -52,7 +53,7 @@ impl Context {
         self.renderer.render_context(self)
     }
 
-    pub fn collect(&mut self, paths: &Paths) -> Result<()> {
+    pub fn collect(&mut self, paths: &SitePaths) -> Result<()> {
         let pages = collect_content(paths)?;
         let mut pages: AHashMap<_, _> = pages.into_iter().map(|p| (p.filename(), p)).collect();
         pages.extend(
@@ -104,33 +105,33 @@ impl Context {
     }
 }
 
-fn collect_css(paths: &Paths, mode: BuildMode) -> Result<Vec<Asset>> {
+fn collect_css(paths: &SitePaths, mode: BuildMode) -> Result<Vec<Asset>> {
     find_files(&paths.css, is_buildable_css_file)
         .map(|f| Asset::build_css(&f, mode))
         .collect()
 }
 
-fn collect_js(paths: &Paths, mode: BuildMode) -> Result<Vec<Asset>> {
+fn collect_js(paths: &SitePaths, mode: BuildMode) -> Result<Vec<Asset>> {
     find_files(&paths.js, is_js)
         .map(|f| Asset::build_js(&f, mode))
         .collect()
 }
 
-pub fn collect_content(paths: &Paths) -> Result<Vec<Content>> {
+pub fn collect_content(paths: &SitePaths) -> Result<Vec<Content>> {
     find_files(&paths.content, is_file)
         .filter(|f| !is_partial(f))
         .map(|f| Content::from_path(&f, &paths.content, ContentType::from_ext(&f)?))
         .collect()
 }
 
-pub fn collect_pages(paths: &Paths) -> Result<Vec<Content>> {
+pub fn collect_pages(paths: &SitePaths) -> Result<Vec<Content>> {
     find_files(&paths.templates, is_file)
         .filter(|f| is_page(f))
         .map(|f| Content::from_path(&f, &paths.templates, ContentType::from_ext(&f)?))
         .collect()
 }
 
-fn collect_public_files(paths: &Paths) -> Vec<PublicFile> {
+fn collect_public_files(paths: &SitePaths) -> Vec<PublicFile> {
     find_files(&paths.public, is_file)
         .map(|f| PublicFile {
             path: f,

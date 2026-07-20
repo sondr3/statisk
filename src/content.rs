@@ -134,7 +134,7 @@ impl Content {
             ..frontmatter_context,
             ..context! {
                 content => content,
-                canonical_url => context.config.url.join(&self.url)?,
+                canonical_url => context.config.site.url.join(&self.url)?,
             }
         })
     }
