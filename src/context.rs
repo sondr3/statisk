@@ -16,7 +16,7 @@ use crate::{
     utils::{find_files, is_file},
 };
 
-const LIVERELOAD_JS: &str = include_str!("livereload.js");
+pub const LIVERELOAD_JS: &str = include_str!("livereload.js");
 
 pub struct Context {
     pub config: StatiskConfig,

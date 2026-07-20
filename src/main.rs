@@ -9,13 +9,14 @@ mod frontmatter;
 mod minify;
 mod render;
 mod server;
+mod site;
 mod statisk_config;
 mod templating;
 mod typst;
 mod utils;
 mod watcher;
 
-use std::{env::current_dir, fs, thread, time::Instant};
+use std::{env::current_dir, fs, time::Instant};
 
 use anyhow::{Result, bail};
 use clap::{CommandFactory, Parser};
@@ -26,6 +27,7 @@ use tracing_subscriber::{
 };
 
 use crate::{
+    asset::Asset,
     build_mode::BuildMode,
     cli::{Cmds, Options, print_completion},
     context::Context,
@@ -33,7 +35,7 @@ use crate::{
     render::Renderer,
     statisk_config::StatiskConfig,
     templating::Templates,
-    watcher::start_live_reload,
+    watcher::{ChangeKind, watcher},
 };
 
 #[tokio::main]
@@ -111,12 +113,50 @@ async fn main() -> Result<()> {
     match opts.cmd {
         None | Some(Cmds::Dev) => {
             let root = config.paths.out.clone();
-            let watcher = thread::spawn(move || start_live_reload(&config.paths, &context));
+            let (_debouncer, mut rx) = watcher(&config.paths)?;
+
+            tokio::spawn(async move {
+                while let Some(changeset) = rx.recv().await {
+                    if changeset.0.is_empty() {
+                        continue;
+                    }
+
+                    tracing::info!("Updates...");
+                    for change in changeset.0 {
+                        let filename = change
+                            .path
+                            .file_name()
+                            .unwrap()
+                            .to_string_lossy()
+                            .to_string();
+                        match change.kind {
+                            ChangeKind::CSS => context
+                                .update_asset(
+                                    filename,
+                                    Asset::build_css(&change.path, mode).unwrap(),
+                                )
+                                .unwrap(),
+                            ChangeKind::JS => context
+                                .update_asset(
+                                    filename,
+                                    Asset::build_js(&change.path, mode).unwrap(),
+                                )
+                                .unwrap(),
+                            ChangeKind::Template | ChangeKind::Content => {
+                                for page in context.pages.iter() {
+                                    context.update_page(page.filename(), page.clone()).unwrap();
+                                }
+                            }
+                            ChangeKind::Public => context
+                                .update_asset(filename, Asset::from_path(&change.path).unwrap())
+                                .unwrap(),
+                        }
+                    }
+                }
+            });
 
             tracing::info!("serving site at http://localhost:3000/...");
             server::create(&root, tx).await?;
-
-            watcher.join().unwrap();
         }
         Some(Cmds::Build) => {
             let now = Instant::now();

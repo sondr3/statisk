@@ -36,7 +36,7 @@ impl ContentType {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Content {
     pub source: PathBuf,
     pub out_path: PathBuf,

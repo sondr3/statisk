@@ -66,6 +66,16 @@ impl SitePaths {
             content: root.join(self.content),
         }
     }
+
+    pub fn is_reloadable(&self, p: &Path) -> bool {
+        (p.starts_with(&self.content) && p.extension().is_some_and(|p| p == "typ"))
+            || (p.starts_with(&self.templates) && p.extension().is_some_and(|p| p == "html"))
+            || (p.starts_with(&self.css) && p.extension().is_some_and(|p| p == "css"))
+            || (p.starts_with(&self.js)
+                && p.extension()
+                    .is_some_and(|p| p.eq("js") || p.eq("cjs") || p.eq("mjs")))
+            || p.starts_with(&self.public)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

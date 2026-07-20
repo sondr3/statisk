@@ -1,174 +1,85 @@
-use std::{path::Path, thread};
+use std::{path::PathBuf, time::Duration};
 
 use ahash::HashSet;
-use anyhow::{Context, Result};
-use notify::{
-    Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind,
-};
+use anyhow::Result;
+use notify::{EventKind, RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
+use tokio::sync::{mpsc, mpsc::Receiver};
 
-use crate::{
-    BuildMode,
-    asset::{Asset, is_buildable_css_file, is_js},
-    context::{Context as AppContext, collect_content, collect_pages},
-    statisk_config::SitePaths,
-    templating::is_partial,
-    utils::find_files,
-};
+use crate::statisk_config::SitePaths;
 
-pub fn start_live_reload(paths: &SitePaths, context: &AppContext) {
-    thread::scope(|scope| {
-        let templates = scope.spawn(|| {
-            file_watcher(
-                &paths.templates.canonicalize()?,
-                &["html", "xml", "xsl"],
-                |event| {
-                    for path in event.paths.iter().collect::<HashSet<_>>() {
-                        templates_watch_handler(paths, path, context)?;
-                    }
-                    Ok(())
-                },
-            )
-        });
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[allow(clippy::upper_case_acronyms)]
+pub enum ChangeKind {
+    CSS,
+    JS,
+    Template,
+    Content,
+    Public,
+}
 
-        let css = scope.spawn(|| {
-            file_watcher(&paths.css.canonicalize()?, &["css"], |event| {
-                for path in event.paths.iter().collect::<HashSet<_>>() {
-                    css_watch_handler(paths, path, context)?;
-                }
-                Ok(())
-            })
-        });
+impl From<&str> for ChangeKind {
+    fn from(value: &str) -> Self {
+        match value {
+            "css" => Self::CSS,
+            "js" | "cjs" | "mjs" => Self::JS,
+            "typ" => Self::Content,
+            "html" => Self::Template,
+            _ => Self::Public,
+        }
+    }
+}
 
-        let js = scope.spawn(|| {
-            file_watcher(&paths.js.canonicalize()?, &["js", "cjs"], |event| {
-                for path in event.paths.iter().collect::<HashSet<_>>() {
-                    js_watch_handler(paths, path, context)?;
-                }
-                Ok(())
-            })
-        });
+#[derive(Debug, PartialEq, Eq, Ord, PartialOrd, Hash)]
+pub struct Change {
+    pub path: PathBuf,
+    pub kind: ChangeKind,
+}
 
-        let content = scope.spawn(|| {
-            file_watcher(&paths.content.canonicalize()?, &["typ"], |event| {
-                for path in event
-                    .paths
+impl From<&PathBuf> for Change {
+    fn from(value: &PathBuf) -> Self {
+        Self {
+            path: value.to_owned(),
+            kind: ChangeKind::from(value.extension().and_then(|x| x.to_str()).unwrap_or("")),
+        }
+    }
+}
+
+pub struct ChangeSet(pub HashSet<Change>);
+
+pub fn watcher(
+    paths: &SitePaths,
+) -> Result<(
+    Debouncer<RecommendedWatcher, RecommendedCache>,
+    Receiver<ChangeSet>,
+)> {
+    let root = paths.root.clone();
+    let paths = paths.clone();
+    let (tx, rx) = mpsc::channel(16);
+    let mut debouncer = new_debouncer(
+        Duration::from_millis(250),
+        None,
+        move |res: DebounceEventResult| match res {
+            Ok(events) => {
+                let changes: HashSet<_> = events
                     .iter()
-                    .filter(|p| !is_partial(p))
-                    .collect::<HashSet<_>>()
-                {
-                    content_watch_handler(paths, path, context)?;
-                }
-                Ok(())
-            })
-        });
+                    .filter_map(|f| match f.kind {
+                        EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_) => Some(
+                            f.paths
+                                .iter()
+                                .filter(|p| paths.is_reloadable(p))
+                                .map(Change::from),
+                        ),
+                        _ => None,
+                    })
+                    .flatten()
+                    .collect();
 
-        css.join().unwrap().unwrap();
-        js.join().unwrap().unwrap();
-        content.join().unwrap().unwrap();
-        templates.join().unwrap().unwrap();
-    });
-}
-
-fn css_watch_handler(paths: &SitePaths, path: &Path, context: &AppContext) -> Result<()> {
-    tracing::info!(
-        "File(s) {:?} changed, rebuilding CSS",
-        strip_prefix_paths(&paths.root, path)?
-    );
-    for file in find_files(&paths.css, is_buildable_css_file) {
-        let css = Asset::build_css(&file, BuildMode::Normal)?;
-        context.update_asset(css.source_name.clone(), css)?;
-    }
-
-    Ok(())
-}
-
-fn js_watch_handler(paths: &SitePaths, path: &Path, context: &AppContext) -> Result<()> {
-    tracing::info!(
-        "File(s) {:?} changed, rebuilding JS",
-        strip_prefix_paths(&paths.root, path)?
-    );
-    for file in find_files(&paths.js, is_js) {
-        let js = Asset::build_js(&file, BuildMode::Normal)?;
-        context.update_asset(js.source_name.clone(), js)?;
-    }
-
-    Ok(())
-}
-
-fn content_watch_handler(paths: &SitePaths, path: &Path, context: &AppContext) -> Result<()> {
-    tracing::info!(
-        "Content {:?} changed, rebuilding...",
-        strip_prefix_paths(&paths.root, path)?
-    );
-    for page in collect_content(paths)? {
-        context.update_page(page.filename(), page)?;
-    }
-
-    Ok(())
-}
-
-fn templates_watch_handler(paths: &SitePaths, path: &Path, context: &AppContext) -> Result<()> {
-    tracing::info!(
-        "Template {:?} changed, rebuilding...",
-        strip_prefix_paths(&paths.root, path)?
-    );
-    for page in collect_pages(paths)? {
-        context.update_page(page.filename(), page)?;
-    }
-
-    Ok(())
-}
-
-fn strip_prefix_paths(prefix: impl AsRef<Path>, path: &Path) -> Result<&Path> {
-    path.strip_prefix(prefix.as_ref().canonicalize()?)
-        .context("could not strip prefix")
-}
-
-fn file_watcher<F, const N: usize>(path: &Path, extensions: &[&str; N], handler: F) -> Result<()>
-where
-    F: Fn(Event) -> Result<()>,
-{
-    let (tx, rx) = std::sync::mpsc::channel();
-    let mut watcher = RecommendedWatcher::new(tx, Config::default())?;
-    watcher.watch(path, RecursiveMode::Recursive)?;
-
-    for res in rx {
-        if let Some(res) = filter_event(res, extensions) {
-            handler(res)?;
-        }
-    }
-
-    Ok(())
-}
-
-fn filter_event(res: notify::Result<Event>, extensions: &[&str]) -> Option<Event> {
-    match res {
-        Ok(event) => match event.kind {
-            EventKind::Create(_)
-            | EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Name(_))
-            | EventKind::Remove(_) => event_has_extension(event, extensions),
-            _ => None,
+                let _ = tx.blocking_send(ChangeSet(changes));
+            }
+            Err(errs) => tracing::error!("watcher error: {errs:?}"),
         },
-        Err(e) => {
-            tracing::error!("watch error: {e:?}");
-            None
-        }
-    }
-}
-
-fn event_has_extension(event: Event, extensions: &[&str]) -> Option<Event> {
-    if event
-        .paths
-        .iter()
-        .any(|p| path_has_extension(p, extensions))
-    {
-        Some(event)
-    } else {
-        None
-    }
-}
-
-fn path_has_extension(path: &Path, extensions: &[&str]) -> bool {
-    path.extension()
-        .is_some_and(|e| extensions.contains(&e.to_str().unwrap()))
+    )?;
+    debouncer.watch(&root, RecursiveMode::Recursive)?;
+    Ok((debouncer, rx))
 }
