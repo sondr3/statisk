@@ -1,6 +1,5 @@
 use std::{
     ffi::{OsStr, OsString},
-    fs::File,
     path::{Path, PathBuf},
 };
 
@@ -64,7 +63,6 @@ pub fn copy_file(root: impl AsRef<Path>, prefix: &str, entry: impl Into<PathBuf>
     let file: PathBuf = [root.as_ref(), filename].into_iter().collect();
 
     std::fs::create_dir_all(file.parent().unwrap())?;
-    File::create(&file)?;
     std::fs::copy(path, file)?;
 
     Ok(())
