@@ -10,6 +10,7 @@ use crate::{
     context::Context as SContext,
     frontmatter::Frontmatter,
     templating::{TemplatePath, create_base_context},
+    typst::{render_typst, typst_frontmatter},
     utils::{split_frontmatter, unprefixed_parent},
 };
 
@@ -19,6 +20,7 @@ pub enum ContentType {
     HTML,
     XML,
     Kladd,
+    Typst,
     Unknown,
 }
 
@@ -30,6 +32,7 @@ impl ContentType {
                 "xml" | "xsl" => Ok(ContentType::XML),
                 "html" => Ok(ContentType::HTML),
                 "kladd" => Ok(ContentType::Kladd),
+                "typ" => Ok(ContentType::Typst),
                 _ => Ok(ContentType::Unknown),
             },
         }
@@ -74,6 +77,12 @@ impl Content {
                 let (doc, metadata): (_, Option<Frontmatter>) = doc.finish();
                 (metadata.unwrap(), ContentKind::Kladd(doc))
             }
+            ContentType::Typst => {
+                let value = typst_frontmatter(&file, path)?;
+                let json = serde_json::to_value(value)?;
+                let fm: Frontmatter = serde_json::from_value(json)?;
+                (fm, ContentKind::Other(file.clone()))
+            }
             _ => {
                 let (frontmatter, content) = split_frontmatter(&file)
                     .ok_or(anyhow!("Could not find content or frontmatter"))?;
@@ -110,7 +119,7 @@ impl Content {
     pub fn render(&self, mode: BuildMode, context: &SContext) -> Result<String> {
         match self.kind {
             ContentType::HTML | ContentType::XML => self.render_template(mode, context),
-            ContentType::Kladd => self.render_content(mode, context),
+            ContentType::Kladd | ContentType::Typst => self.render_content(mode, context),
             ContentType::Unknown => bail!("Cannot render unknown files"),
         }
     }
@@ -127,7 +136,10 @@ impl Content {
     }
 
     pub fn context(&self, context: &SContext) -> Result<Value> {
-        let content = self.content.get_content()?;
+        let content = match self.kind {
+            ContentType::Typst => render_typst(&self.content.get_content()?, &self.source),
+            _ => self.content.get_content(),
+        }?;
         let frontmatter_context = self.frontmatter.to_context();
 
         Ok(context! {
@@ -195,7 +207,7 @@ fn out_path(
                 (Some(dir), None) => [dir, "index.html"].into_iter().collect(),
             }
         }
-        ContentType::Kladd => match &frontmatter.slug {
+        ContentType::Kladd | ContentType::Typst => match &frontmatter.slug {
             Some(slug) => [slug, "index.html"].into_iter().collect(),
             None => [stem, "index.html"].into_iter().collect(),
         },
