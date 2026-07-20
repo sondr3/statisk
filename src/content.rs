@@ -6,9 +6,10 @@ use serde::Serialize;
 
 use crate::{
     BuildMode,
-    context::Context as SContext,
     frontmatter::Frontmatter,
-    templating::{TemplatePath, create_base_context},
+    site::Site,
+    statisk_config::StatiskConfig,
+    templating::{TemplatePath, Templates, create_base_context},
     typst::{render_typst, typst_frontmatter},
     utils::{split_frontmatter, unprefixed_parent},
 };
@@ -93,26 +94,34 @@ impl Content {
         })
     }
 
-    pub fn render(&self, mode: BuildMode, context: &SContext) -> Result<String> {
+    pub fn render(
+        &self,
+        mode: BuildMode,
+        templates: &Templates,
+        site: &Site,
+        config: &StatiskConfig,
+    ) -> Result<String> {
         match self.kind {
-            ContentType::HTML | ContentType::XML => self.render_template(mode, context),
-            ContentType::Typst => self.render_content(mode, context),
+            ContentType::HTML | ContentType::XML => {
+                self.render_template(mode, templates, site, config)
+            }
+            ContentType::Typst => self.render_content(mode, templates, site, config),
             ContentType::Unknown => bail!("Cannot render unknown files"),
         }
     }
 
-    pub fn filename(&self) -> String {
+    pub fn _filename(&self) -> String {
         self.source.file_name().map_or_else(
             || panic!("No filename found"),
             |name| name.to_string_lossy().to_string(),
         )
     }
 
-    pub fn is_public_page(&self) -> bool {
-        matches!(self.kind, ContentType::Typst | ContentType::HTML) && !self.is_special_page()
+    pub fn _is_public_page(&self) -> bool {
+        matches!(self.kind, ContentType::Typst | ContentType::HTML) && !self._is_special_page()
     }
 
-    pub fn context(&self, context: &SContext) -> Result<Value> {
+    pub fn context(&self, config: &StatiskConfig) -> Result<Value> {
         let content = match self.kind {
             ContentType::Typst => render_typst(&self.content, &self.source),
             _ => Ok(self.content.clone()),
@@ -123,12 +132,12 @@ impl Content {
             ..frontmatter_context,
             ..context! {
                 content => content,
-                canonical_url => context.config.site.url.join(&self.url)?,
+                canonical_url => config.site.url.join(&self.url)?,
             }
         })
     }
 
-    fn is_special_page(&self) -> bool {
+    fn _is_special_page(&self) -> bool {
         self.out_path.as_os_str() == "404.html" || self.out_path.as_os_str() == "500.html"
     }
 
@@ -139,20 +148,30 @@ impl Content {
         }
     }
 
-    fn render_content(&self, mode: BuildMode, app_context: &SContext) -> Result<String> {
-        let base_context = create_base_context(mode, app_context);
-        let context = self.context(app_context)?;
+    fn render_content(
+        &self,
+        mode: BuildMode,
+        templates: &Templates,
+        site: &Site,
+        config: &StatiskConfig,
+    ) -> Result<String> {
+        let base_context = create_base_context(mode, config, site);
+        let context = self.context(config)?;
         let context = context! { ..base_context, ..context };
-        app_context
-            .templates
-            .render_template(&self.layout(), context)
+        templates.render_template(&self.layout(), context)
     }
 
-    fn render_template(&self, mode: BuildMode, app_context: &SContext) -> Result<String> {
-        let base_context = create_base_context(mode, app_context);
-        let context = self.context(app_context)?;
+    fn render_template(
+        &self,
+        mode: BuildMode,
+        templates: &Templates,
+        site: &Site,
+        config: &StatiskConfig,
+    ) -> Result<String> {
+        let base_context = create_base_context(mode, config, site);
+        let context = self.context(config)?;
         let context = context! { ..base_context, ..context };
-        let env = app_context.templates.environment.acquire_env()?;
+        let env = templates.environment.acquire_env()?;
         let template = env.template_from_str(&self.content)?;
         template.render(context).context("Could not render")
     }

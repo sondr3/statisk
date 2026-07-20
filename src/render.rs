@@ -1,81 +1,80 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Result;
 
 use crate::{
-    asset::PublicFile,
+    asset::{Asset, PublicFile},
+    build_mode::BuildMode,
     content::ContentType,
-    context::Context,
     minify::{self},
+    site::Site,
+    statisk_config::StatiskConfig,
+    templating::Templates,
     utils::{copy_file, write_file},
 };
 
-pub struct Renderer {
-    pub dest: PathBuf,
+pub fn render_site(
+    config: &StatiskConfig,
+    templates: &Templates,
+    mode: BuildMode,
+    site: &Site,
+) -> Result<()> {
+    create_dest(&config.paths.out)?;
+
+    copy_public_files(&config.paths.out, &site.public_files)?;
+    write_assets(&config.paths.out, &site.assets)?;
+    write_content(config, mode, templates, site)?;
+
+    Ok(())
 }
 
-impl Renderer {
-    pub fn new(dest: &Path) -> Self {
-        Renderer {
-            dest: dest.to_path_buf(),
-        }
+pub fn write_content(
+    config: &StatiskConfig,
+    mode: BuildMode,
+    templates: &Templates,
+    site: &Site,
+) -> Result<()> {
+    for page in site.pages.iter() {
+        write_file(
+            &config.paths.out.join(&page.out_path),
+            match (mode, page.kind) {
+                (BuildMode::Optimized, ContentType::XML | ContentType::Unknown) => {
+                    page.render(mode, templates, site, config)?.into()
+                }
+                (BuildMode::Optimized, ContentType::HTML | ContentType::Typst) => {
+                    minify::html(&page.render(mode, templates, site, config)?)?
+                }
+                (BuildMode::Normal, _) => page.render(mode, templates, site, config)?.into(),
+            },
+        )?;
     }
 
-    pub fn render_context(&self, context: &Context) -> Result<()> {
-        self.create_dest()?;
+    Ok(())
+}
 
-        self.copy_public_files(&context.public_files)?;
-        self.write_assets(context)?;
-        self.write_content(context)?;
+pub fn copy_public_files(out: &Path, files: &[PublicFile]) -> Result<()> {
+    files
+        .iter()
+        .try_for_each(|f| copy_file(out, &f.prefix, &f.path))
+}
 
-        Ok(())
+pub fn write_assets(out: &Path, assets: &[Asset]) -> Result<()> {
+    for asset in assets.iter() {
+        write_file(
+            &out.join(asset.build_path.file_name().unwrap()),
+            &asset.content,
+        )?;
     }
 
-    pub fn write_content(&self, context: &Context) -> Result<()> {
-        for page in context.pages.iter() {
-            let f = page.value();
-            write_file(
-                &self.dest.join(&f.out_path),
-                match (context.mode.optimize(), f.kind) {
-                    (true, ContentType::XML | ContentType::Unknown) => {
-                        f.render(context.mode, context)?.into()
-                    }
-                    (true, ContentType::HTML | ContentType::Typst) => {
-                        minify::html(&f.render(context.mode, context)?)?
-                    }
-                    (false, _) => f.render(context.mode, context)?.into(),
-                },
-            )?;
-        }
+    Ok(())
+}
 
-        Ok(())
+fn create_dest(out: &Path) -> Result<()> {
+    if out.exists() {
+        std::fs::remove_dir_all(out)?;
     }
 
-    pub fn copy_public_files(&self, files: &[PublicFile]) -> Result<()> {
-        files
-            .iter()
-            .try_for_each(|f| copy_file(&self.dest, &f.prefix, &f.path))
-    }
+    std::fs::create_dir(out)?;
 
-    pub fn write_assets(&self, context: &Context) -> Result<()> {
-        for asset in context.assets.iter() {
-            let asset = asset.value();
-            write_file(
-                &self.dest.join(asset.build_path.file_name().unwrap()),
-                &asset.content,
-            )?;
-        }
-
-        Ok(())
-    }
-
-    fn create_dest(&self) -> Result<()> {
-        if self.dest.exists() {
-            std::fs::remove_dir_all(&self.dest)?;
-        }
-
-        std::fs::create_dir(&self.dest)?;
-
-        Ok(())
-    }
+    Ok(())
 }

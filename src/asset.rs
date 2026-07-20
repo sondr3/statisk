@@ -33,7 +33,7 @@ pub struct Asset {
 }
 
 impl Asset {
-    pub fn from_path(path: &Path) -> Result<Self> {
+    pub fn _from_path(path: &Path) -> Result<Self> {
         let content = read_to_string(path)?;
         let filename = filename(path);
 

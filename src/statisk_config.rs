@@ -91,7 +91,7 @@ impl StatiskConfig {
         let content = read_to_string(config)?;
         let mut config: StatiskConfig = kdl::de::from_str(&content)?;
         config.paths = config.paths.resolve(root);
-        if mode.normal() {
+        if mode == BuildMode::Normal {
             config.site.url = Url::parse("http://localhost:3000")?;
         }
 

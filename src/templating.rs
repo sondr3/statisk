@@ -8,7 +8,8 @@ use minijinja_contrib::add_to_environment;
 
 use crate::{
     build_mode::BuildMode,
-    context::Context as SContext,
+    site::Site,
+    statisk_config::StatiskConfig,
     utils::{filename, find_files, is_file, unprefixed_parent},
 };
 
@@ -29,11 +30,12 @@ pub fn is_template(path: &Path) -> bool {
 }
 
 fn get_asset(state: &State, name: &str) -> Option<Value> {
-    let context = &state.lookup("assets")?;
-    let asset = context.get_attr(name).ok()?;
-    if asset.is_undefined() {
-        return None;
-    }
+    let assets = state.lookup("assets")?;
+    let asset = assets.try_iter().ok()?.find(|asset| {
+        asset
+            .get_attr("source_name")
+            .is_ok_and(|n| n.as_str() == Some(name))
+    })?;
 
     let path = asset.get_attr("build_path").ok()?;
     let filename = filename(path.to_string());
@@ -53,20 +55,12 @@ pub struct Templates {
     pub templates: AHashMap<TemplatePath, Template>,
 }
 
-pub fn create_base_context(mode: BuildMode, context: &SContext) -> Value {
-    let pages = context
-        .pages
-        .iter()
-        .filter(|c| c.value().is_public_page())
-        .map(|c| c.context(context).unwrap())
-        .collect::<Vec<_>>();
-
+pub fn create_base_context(mode: BuildMode, config: &StatiskConfig, site: &Site) -> Value {
     context! {
         mode => mode,
-        is_dev => mode.normal(),
-        assets => *context.assets,
-        config => context.config,
-        pages => pages
+        is_dev => matches!(mode, BuildMode::Normal),
+        assets => site.assets,
+        config => config,
     }
 }
 
