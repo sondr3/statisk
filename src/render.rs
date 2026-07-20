@@ -70,7 +70,11 @@ pub fn write_assets(out: &Path, assets: &[Asset]) -> Result<()> {
 }
 
 fn create_dest(out: &Path) -> Result<()> {
-    std::fs::create_dir(out)?;
+    if out.exists() {
+        std::fs::remove_dir_all(out)?;
+    }
+
+    std::fs::create_dir_all(out)?;
 
     Ok(())
 }

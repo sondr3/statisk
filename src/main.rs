@@ -15,7 +15,7 @@ mod typst;
 mod utils;
 mod watcher;
 
-use std::{env::current_dir, fs, time::Instant};
+use std::{env::current_dir, time::Instant};
 
 use anyhow::{Result, bail};
 use clap::{CommandFactory, Parser};
@@ -33,8 +33,24 @@ use crate::{
     site::Site,
     statisk_config::StatiskConfig,
     templating::Templates,
-    watcher::watcher,
+    watcher::{ChangeKind, ChangeSet, watcher},
 };
+
+fn rebuild_and_render(
+    config: &StatiskConfig,
+    templates: &mut Templates,
+    mode: BuildMode,
+    site: &mut Site,
+    changeset: &ChangeSet,
+) -> Result<Site> {
+    if changeset.0.iter().any(|c| c.kind == ChangeKind::Template) {
+        templates.reload(&config.paths.templates)?;
+    }
+
+    let next = site.rebuild(&config.paths, mode, changeset)?;
+    render_site(config, templates, mode, &next)?;
+    Ok(next)
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -91,13 +107,8 @@ async fn main() -> Result<()> {
     let mut site = Site::new();
 
     if matches!(opts.cmd, None | Some(Cmds::Dev | Cmds::Build)) {
-        if config.paths.out.exists() {
-            tracing::debug!("Removing out directory");
-            fs::remove_dir_all(&config.paths.out)?;
-        }
-
         site = Site::build(&config.paths, mode)?;
-        render_site(&config, &templates, mode, &site).unwrap();
+        render_site(&config, &templates, mode, &site)?;
 
         let done = now.elapsed();
         tracing::info!(
@@ -113,6 +124,7 @@ async fn main() -> Result<()> {
             let (_debouncer, mut rx) = watcher(&config.paths)?;
 
             let sender = tx.clone();
+            let mut templates = templates;
             tokio::spawn(async move {
                 while let Some(changeset) = rx.recv().await {
                     if changeset.0.is_empty() {
@@ -120,9 +132,16 @@ async fn main() -> Result<()> {
                     }
 
                     tracing::info!("Rebuilding...");
-                    site = site.rebuild(&config.paths, mode, changeset).unwrap();
-                    render_site(&config, &templates, mode, &site).unwrap();
-                    sender.send(Event::Reload).unwrap();
+                    match rebuild_and_render(&config, &mut templates, mode, &mut site, &changeset) {
+                        Ok(next) => {
+                            let _ = sender.send(Event::Reload);
+                            site = next;
+                        }
+                        Err(err) => {
+                            tracing::debug!("build error: {err:?}");
+                            tracing::error!("build failed, ignoring...")
+                        }
+                    }
                 }
             });
 

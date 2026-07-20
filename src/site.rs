@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use ahash::HashSet;
 use anyhow::Result;
 
 use crate::{
@@ -53,39 +54,53 @@ impl Site {
         })
     }
 
-    pub fn rebuild(self, paths: &SitePaths, mode: BuildMode, changeset: ChangeSet) -> Result<Self> {
-        let Self {
-            mut assets,
-            mut pages,
-            mut public_files,
-        } = self;
-        for change in changeset.0 {
-            match change.kind {
-                ChangeKind::CSS | ChangeKind::JS => {
-                    assets = collect_css(paths, mode)?;
-                    assets.extend(collect_js(paths, mode)?);
+    pub fn rebuild(
+        &self,
+        paths: &SitePaths,
+        mode: BuildMode,
+        changeset: &ChangeSet,
+    ) -> Result<Site> {
+        let unique_changes: HashSet<_> = changeset.0.iter().map(|c| c.kind).collect();
 
-                    if mode == BuildMode::Normal {
-                        assets.push(Asset {
-                            source_name: "livereload.js".to_string(),
-                            build_path: paths.out.join(Path::new("livereload.js")),
-                            content: LIVERELOAD_JS.to_string(),
-                        });
-                    }
-                }
-                ChangeKind::Template | ChangeKind::Content => {
-                    pages = collect_content(paths)?;
-                    pages.extend(collect_pages(paths)?);
-                }
-                ChangeKind::Public => {
-                    public_files = collect_public_files(paths);
-                }
+        let assets_changed =
+            unique_changes.contains(&ChangeKind::JS) || unique_changes.contains(&ChangeKind::CSS);
+        let pages_changed = unique_changes.contains(&ChangeKind::Content)
+            || unique_changes.contains(&ChangeKind::Template);
+
+        let assets = if assets_changed {
+            let mut assets = collect_css(paths, mode)?;
+            assets.extend(collect_js(paths, mode)?);
+
+            if mode == BuildMode::Normal {
+                assets.push(Asset {
+                    source_name: "livereload.js".to_string(),
+                    build_path: paths.out.join(Path::new("livereload.js")),
+                    content: LIVERELOAD_JS.to_string(),
+                });
             }
-        }
+
+            assets
+        } else {
+            self.assets.clone()
+        };
+
+        let pages = if pages_changed {
+            let mut pages = collect_content(paths)?;
+            pages.extend(collect_pages(paths)?);
+            pages
+        } else {
+            self.pages.clone()
+        };
+
+        let public_files = if unique_changes.contains(&ChangeKind::Public) {
+            collect_public_files(paths)
+        } else {
+            self.public_files.clone()
+        };
 
         Ok(Self {
-            assets,
             pages,
+            assets,
             public_files,
         })
     }

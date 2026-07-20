@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use typst::{
     Feature, Features, Library, LibraryExt, World,
     diag::{FileError, FileResult, Warned},
@@ -135,20 +135,21 @@ pub fn typst_frontmatter(input: &str, source: &Path) -> Result<Value> {
     }
 
     let world = TypstContext::new(input, files);
-    let doc = typst::compile::<HtmlDocument>(&world).output.unwrap();
+    let doc = typst::compile::<HtmlDocument>(&world)
+        .output
+        .map_err(|errs| anyhow!("failed to compile Typst document: {errs:?}"))?;
 
-    let label = Label::new(PicoStr::intern("frontmatter")).unwrap();
+    let label = Label::new(PicoStr::intern("frontmatter"))
+        .ok_or_else(|| anyhow!("could not intern frontmatter label"))?;
     let selector = Selector::Label(label);
     let elem = doc
         .introspector()
         .query_first(&selector)
-        .ok_or("missing frontmatter")
-        .unwrap();
+        .ok_or_else(|| anyhow!("missing frontmatter"))?;
 
     let value = elem
         .to_packed::<MetadataElem>()
-        .ok_or("not a metadata element")
-        .unwrap()
+        .ok_or_else(|| anyhow!("not a metadata element"))?
         .value
         .clone();
 
@@ -201,8 +202,12 @@ pub fn render_typst(input: &str, source: &Path) -> Result<String> {
         Err(err) => anyhow::bail!("Failed to render Typst document: {:?}", err),
     };
 
-    let start = result.find("<body>").unwrap();
-    let end = result.rfind("</body>").unwrap();
+    let start = result
+        .find("<body>")
+        .ok_or_else(|| anyhow!("no <body> in Typst output"))?;
+    let end = result
+        .rfind("</body>")
+        .ok_or_else(|| anyhow!("no </body> in Typst output"))?;
 
     let result = result[start + 6..end].to_string();
     Ok(result)

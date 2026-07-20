@@ -94,6 +94,15 @@ impl Templates {
         Ok(templates)
     }
 
+    pub fn reload(&mut self, root: &Path) -> Result<()> {
+        self.templates.clear();
+        for file in find_files(root, is_file) {
+            self.add_template(&file, root)?;
+        }
+
+        Ok(())
+    }
+
     pub fn add_template(&mut self, path: &Path, root: &Path) -> Result<()> {
         let name = path
             .file_stem()

@@ -20,7 +20,7 @@ use crate::{
     utils::{digest_filename, filename},
 };
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PublicFile {
     pub path: PathBuf,
     pub prefix: String,
