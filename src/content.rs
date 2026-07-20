@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use kladd::{ast::Document, html::to_html, parser::Parser};
 use minijinja::{context, value::Value};
 use serde::Serialize;
 
@@ -19,7 +18,6 @@ use crate::{
 pub enum ContentType {
     HTML,
     XML,
-    Kladd,
     Typst,
     Unknown,
 }
@@ -31,25 +29,9 @@ impl ContentType {
             Some(kind) => match kind.to_string_lossy().to_string().as_ref() {
                 "xml" | "xsl" => Ok(ContentType::XML),
                 "html" => Ok(ContentType::HTML),
-                "kladd" => Ok(ContentType::Kladd),
                 "typ" => Ok(ContentType::Typst),
                 _ => Ok(ContentType::Unknown),
             },
-        }
-    }
-}
-
-#[derive(Debug)]
-pub enum ContentKind {
-    Kladd(Document),
-    Other(String),
-}
-
-impl ContentKind {
-    fn get_content(&self) -> Result<String> {
-        match self {
-            ContentKind::Kladd(document) => Ok(to_html(document)?),
-            ContentKind::Other(str) => Ok(str.clone()),
         }
     }
 }
@@ -61,7 +43,7 @@ pub struct Content {
     pub dir: Option<String>,
     pub url: String,
     pub frontmatter: Frontmatter,
-    pub content: ContentKind,
+    pub content: String,
     pub kind: ContentType,
 }
 
@@ -71,17 +53,12 @@ impl Content {
         let stem = path.file_stem().unwrap().to_string_lossy();
         let stem = stem.as_ref();
 
-        let (frontmatter, content): (Frontmatter, ContentKind) = match kind {
-            ContentType::Kladd => {
-                let doc = Parser::new(&file)?;
-                let (doc, metadata): (_, Option<Frontmatter>) = doc.finish();
-                (metadata.unwrap(), ContentKind::Kladd(doc))
-            }
+        let (frontmatter, content): (Frontmatter, String) = match kind {
             ContentType::Typst => {
                 let value = typst_frontmatter(&file, path)?;
                 let json = serde_json::to_value(value)?;
                 let fm: Frontmatter = serde_json::from_value(json)?;
-                (fm, ContentKind::Other(file.clone()))
+                (fm, file.clone())
             }
             _ => {
                 let (frontmatter, content) = split_frontmatter(&file)
@@ -91,7 +68,7 @@ impl Content {
                     (_, Some(fm)) => Frontmatter::deserialize(&fm)?,
                     _ => bail!("Missing frontmatter in content"),
                 };
-                (frontmatter, ContentKind::Other(content))
+                (frontmatter, content)
             }
         };
 
@@ -119,7 +96,7 @@ impl Content {
     pub fn render(&self, mode: BuildMode, context: &SContext) -> Result<String> {
         match self.kind {
             ContentType::HTML | ContentType::XML => self.render_template(mode, context),
-            ContentType::Kladd | ContentType::Typst => self.render_content(mode, context),
+            ContentType::Typst => self.render_content(mode, context),
             ContentType::Unknown => bail!("Cannot render unknown files"),
         }
     }
@@ -132,13 +109,13 @@ impl Content {
     }
 
     pub fn is_public_page(&self) -> bool {
-        matches!(self.kind, ContentType::Kladd | ContentType::HTML) && !self.is_special_page()
+        matches!(self.kind, ContentType::Typst | ContentType::HTML) && !self.is_special_page()
     }
 
     pub fn context(&self, context: &SContext) -> Result<Value> {
         let content = match self.kind {
-            ContentType::Typst => render_typst(&self.content.get_content()?, &self.source),
-            _ => self.content.get_content(),
+            ContentType::Typst => render_typst(&self.content, &self.source),
+            _ => Ok(self.content.clone()),
         }?;
         let frontmatter_context = self.frontmatter.to_context();
 
@@ -176,8 +153,7 @@ impl Content {
         let context = self.context(app_context)?;
         let context = context! { ..base_context, ..context };
         let env = app_context.templates.environment.acquire_env()?;
-        let content = self.content.get_content()?;
-        let template = env.template_from_str(&content)?;
+        let template = env.template_from_str(&self.content)?;
         template.render(context).context("Could not render")
     }
 }
@@ -207,7 +183,7 @@ fn out_path(
                 (Some(dir), None) => [dir, "index.html"].into_iter().collect(),
             }
         }
-        ContentType::Kladd | ContentType::Typst => match &frontmatter.slug {
+        ContentType::Typst => match &frontmatter.slug {
             Some(slug) => [slug, "index.html"].into_iter().collect(),
             None => [stem, "index.html"].into_iter().collect(),
         },

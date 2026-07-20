@@ -49,7 +49,7 @@ pub fn start_live_reload(paths: &SitePaths, context: &AppContext) {
         });
 
         let content = scope.spawn(|| {
-            file_watcher(&paths.content.canonicalize()?, &["kladd"], |event| {
+            file_watcher(&paths.content.canonicalize()?, &["typ"], |event| {
                 for path in event
                     .paths
                     .iter()
