@@ -15,4 +15,8 @@ M.config = {
     out_dir = "_dist",
 }
 
+M.outputs = {
+    statisk.copy("./public/**")
+}
+
 return M
