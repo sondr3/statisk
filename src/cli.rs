@@ -7,7 +7,7 @@ use clap_complete::{Generator, Shell, generate};
 #[command(version, about, author)]
 #[clap(args_conflicts_with_subcommands = true)]
 pub struct Options {
-    #[arg(long, short)]
+    #[arg(long, short, global = true)]
     pub verbose: bool,
     /// Directory to run in
     #[arg(value_hint = ValueHint::DirPath, value_name = "dir", global = true)]
