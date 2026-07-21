@@ -5,6 +5,7 @@ mod compress;
 mod content;
 mod events;
 mod frontmatter;
+mod ignorer;
 mod lua;
 mod minify;
 mod render;
