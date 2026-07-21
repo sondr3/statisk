@@ -6,7 +6,9 @@ local linters = new Mapping<String, Step> {
         check = "cargo +nightly fmt --check"
         fix = "cargo +nightly fmt"
     }
-    ["cargo-check"] = Builtins.cargo_check
+    ["cargo-check"] = (Builtins.cargo_check) {
+        check = "cargo check --quiet"
+    }
     ["cargo-clippy"] = Builtins.cargo_clippy
 }
 
