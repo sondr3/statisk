@@ -81,6 +81,7 @@ async fn main() -> Result<()> {
 
     let lua = create_lua_context(&root)?;
     let config = LuaStatisk::load(&lua, &root)?;
+    dbg!(&config);
 
     match opts.cmd {
         None | Some(Cmds::Dev) => {

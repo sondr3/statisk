@@ -3,19 +3,16 @@ use std::{
     fmt,
     fmt::Formatter,
     path::{Path, PathBuf},
-    sync::OnceLock,
 };
 
 use anyhow::{Context, Result};
 use globset::{Glob, GlobMatcher, GlobSet, GlobSetBuilder};
 use mlua::{
-    FromLua, IntoLua, Lua, LuaSerdeExt, RegistryKey, Table, UserData, Value,
-    prelude::{LuaError, LuaResult, LuaUserDataMethods, LuaValue},
+    AnyUserData, FromLua, IntoLua, Lua, LuaSerdeExt, Table, UserData, Value,
+    prelude::{LuaError, LuaFunction, LuaResult, LuaUserDataMethods, LuaValue},
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
-
-pub static ROOT_KEY: OnceLock<RegistryKey> = OnceLock::new();
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct LuaSiteConfig {
@@ -143,14 +140,18 @@ impl LuaStatisk {
 impl FromLua for LuaStatisk {
     fn from_lua(value: LuaValue, lua: &Lua) -> LuaResult<Self> {
         if let LuaValue::Table(table) = value {
-            let root: PathBuf = lua.registry_value(ROOT_KEY.get().unwrap())?;
+            let root = lua.app_data_ref::<PathBuf>().context("no root set")?;
             let site: LuaSiteConfig = table.get("site")?;
             let author: Option<LuaAuthor> = table.get("author")?;
             let config: LuaConfig = table.get("config").unwrap_or_default();
+
+            let outputs: Vec<OutputBuilder> = table.get("outputs")?;
+            let outputs = outputs
+                .iter()
+                .map(|b| b.finalize(&config))
+                .collect::<LuaResult<Vec<_>>>()?;
+
             let config = config.resolve(&root);
-
-            let outputs: Vec<Output> = table.get("outputs")?;
-
             let config = LuaStatisk {
                 site,
                 author,
@@ -170,109 +171,118 @@ impl IntoLua for LuaStatisk {
         table.set("site", self.site)?;
         table.set("author", self.author)?;
         table.set("config", self.config)?;
-        table.set("outputs", self.outputs)?;
 
         Ok(LuaValue::Table(table))
     }
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, Copy)]
+pub enum OutputKind {
+    Copy,
+    Template,
+}
+
 #[derive(Clone)]
 pub struct Output {
-    glob: GlobMatcher,
-    watch: GlobSet,
-    out: Option<String>,
+    pub kind: OutputKind,
+    pub source: GlobMatcher,
+    pub globs: GlobSet,
+    pub out: Option<String>,
+    pub filter: Option<LuaFunction>,
 }
 
 impl fmt::Debug for Output {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("LuaOutput")
-            // .field("kind", &self.kind)
-            .field("glob", &self.glob.glob().glob())
-            .field("watch_set", &self.watch.len())
-            .field("out_pattern", &self.out)
-            // .field("filter_fn", &self.filter_fn.is_some())
+            .field("kind", &self.kind)
+            .field("source", &self.source.glob().glob())
+            .field("globs", &self.globs.len())
+            .field("out", &self.out)
+            .field("filter_fn", &self.filter.is_some())
             .finish()
-    }
-}
-
-impl Default for Output {
-    fn default() -> Self {
-        Self {
-            glob: Glob::new("*").unwrap().compile_matcher(),
-            watch: GlobSet::empty(),
-            out: None,
-        }
     }
 }
 
 impl UserData for Output {}
 
-impl FromLua for Output {
+#[derive(Clone)]
+pub struct OutputBuilder {
+    pub kind: OutputKind,
+    pub source: String,
+    pub globs: Vec<String>,
+    pub out: Option<String>,
+    pub filter: Option<LuaFunction>,
+}
+
+impl OutputBuilder {
+    pub fn finalize(&self, config: &LuaConfig) -> LuaResult<Output> {
+        let root = match self.kind {
+            OutputKind::Copy => None,
+            OutputKind::Template => Some(config.templates.as_path()),
+        };
+
+        let source = resolve_path(root, &self.source);
+        let source = Glob::new(&source).context("invalid glob")?;
+
+        let mut watcher = GlobSetBuilder::new();
+        watcher.add(source.clone());
+        for watch_glob in &self.globs {
+            watcher.add(Glob::new(&resolve_path(root, watch_glob)).context("invalid glob")?);
+        }
+
+        Ok(Output {
+            kind: self.kind,
+            source: source.compile_matcher(),
+            globs: watcher.build().context("Failed to build glob set")?,
+            out: self.out.clone(),
+            filter: None,
+        })
+    }
+
+    pub fn new(kind: OutputKind, glob: String) -> Result<Self> {
+        Ok(Self {
+            kind,
+            source: glob,
+            globs: Vec::new(),
+            out: None,
+            filter: None,
+        })
+    }
+}
+
+fn resolve_path(base: Option<&Path>, glob: &str) -> String {
+    let glob = glob.strip_prefix("./").unwrap_or(glob);
+    match base {
+        Some(base) => base.join(glob).to_string_lossy().to_string(),
+        None => glob.to_string(),
+    }
+}
+
+impl FromLua for OutputBuilder {
     fn from_lua(value: LuaValue, _lua: &Lua) -> LuaResult<Self> {
         match &value {
-            LuaValue::UserData(ud) => {
-                if let Ok(builder) = ud.borrow::<OutputBuilder>() {
-                    dbg!(builder.clone().build())
-                } else if let Ok(output) = ud.borrow::<Output>() {
-                    dbg!(Ok(output.clone()))
-                } else {
-                    Err(LuaError::FromLuaConversionError {
-                        from: "UserData",
-                        to: "LuaOutput".to_string(),
-                        message: Some(
-                            "UserData is not a LuaOutputBuilder or LuaOutput".to_string(),
-                        ),
-                    })
-                }
-            }
+            LuaValue::UserData(ud) => Ok(ud.borrow::<OutputBuilder>()?.clone()),
             _ => Err(LuaError::FromLuaConversionError {
                 from: value.type_name(),
-                to: "LuaOutput".to_string(),
+                to: "OutputBuilder".to_string(),
                 message: Some(
-                    "Expected a statisk.file() or statisk.template() builder".to_string(),
+                    "Expected a statisk.copy() or statisk.template() builder".to_string(),
                 ),
             }),
         }
     }
 }
 
-#[derive(Clone)]
-pub struct OutputBuilder {
-    pub glob: Glob,
-    pub watch: GlobSetBuilder,
-    pub out: Option<String>,
-}
-
-impl OutputBuilder {
-    pub fn build(mut self) -> LuaResult<Output> {
-        self.watch.add(self.glob.clone());
-        Ok(Output {
-            glob: self.glob.compile_matcher(),
-            watch: self.watch.build().context("Failed to build glob set")?,
-            out: self.out,
-        })
-    }
-
-    pub fn new(glob: Glob) -> Result<Self> {
-        Ok(Self {
-            glob,
-            watch: GlobSetBuilder::new(),
-            out: None,
-        })
-    }
-}
-
 impl UserData for OutputBuilder {
     fn add_methods<'lua, M: LuaUserDataMethods<Self>>(methods: &mut M) {
-        methods.add_method_mut("watch", |_lua, this, glob: String| {
-            let glob = Glob::new(&glob).context("invalid glob pattern")?;
-            this.watch.add(glob);
-            Ok(this.clone())
+        methods.add_function("watch", |_lua, (this, glob): (AnyUserData, String)| {
+            this.borrow_mut::<Self>()?.globs.push(glob);
+            Ok(this)
         });
 
-        methods.add_method_mut("out", |_, this, pattern: String| {
-            this.out = Some(pattern);
-            Ok(this.clone())
+        methods.add_function("out", |_, (this, pattern): (AnyUserData, String)| {
+            this.borrow_mut::<Self>()?.out = Some(pattern);
+            Ok(this)
         });
     }
 }
@@ -282,17 +292,13 @@ pub fn create_lua_context(root: &Path) -> LuaResult<Lua> {
     let package: Table = lua.globals().get("package")?;
     let loaded: Table = package.get("loaded")?;
 
-    let root_key = lua.create_registry_value(root)?;
-    ROOT_KEY.set(root_key).expect("Failed to set ROOT_KEY");
+    lua.set_app_data(root.to_owned());
 
     let statisk_table = lua.create_table()?;
 
     statisk_table.set(
         "copy",
-        lua.create_function(|_, glob: String| {
-            let glob = Glob::new(&glob).context("invalid regex")?;
-            Ok(OutputBuilder::new(glob)?)
-        })?,
+        lua.create_function(|_, glob: String| Ok(OutputBuilder::new(OutputKind::Copy, glob)?))?,
     )?;
 
     loaded.set("statisk", statisk_table)?;
