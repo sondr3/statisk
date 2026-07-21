@@ -7,7 +7,7 @@ use crate::{
     asset::{Asset, PublicFile, is_buildable_css_file, is_js},
     build_mode::BuildMode,
     content::{Content, ContentType},
-    statisk_config::SitePaths,
+    lua::LuaConfig,
     templating::{is_page, is_partial},
     utils::{find_files, is_file},
     watcher::{ChangeKind, ChangeSet},
@@ -30,7 +30,7 @@ impl Site {
         }
     }
 
-    pub fn build(paths: &SitePaths, mode: BuildMode) -> Result<Self> {
+    pub fn build(paths: &LuaConfig, mode: BuildMode) -> Result<Self> {
         let mut pages = collect_content(paths)?;
         pages.extend(collect_pages(paths)?);
 
@@ -40,7 +40,7 @@ impl Site {
         if mode == BuildMode::Normal {
             assets.push(Asset {
                 source_name: "livereload.js".to_string(),
-                build_path: paths.out.join(Path::new("livereload.js")),
+                build_path: paths.out_dir.join(Path::new("livereload.js")),
                 content: LIVERELOAD_JS.to_string(),
             });
         }
@@ -56,7 +56,7 @@ impl Site {
 
     pub fn rebuild(
         &self,
-        paths: &SitePaths,
+        paths: &LuaConfig,
         mode: BuildMode,
         changeset: &ChangeSet,
     ) -> Result<Site> {
@@ -74,7 +74,7 @@ impl Site {
             if mode == BuildMode::Normal {
                 assets.push(Asset {
                     source_name: "livereload.js".to_string(),
-                    build_path: paths.out.join(Path::new("livereload.js")),
+                    build_path: paths.out_dir.join(Path::new("livereload.js")),
                     content: LIVERELOAD_JS.to_string(),
                 });
             }
@@ -106,33 +106,33 @@ impl Site {
     }
 }
 
-fn collect_css(paths: &SitePaths, mode: BuildMode) -> Result<Vec<Asset>> {
+fn collect_css(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
     find_files(&paths.css, is_buildable_css_file)
         .map(|f| Asset::build_css(&f, mode))
         .collect()
 }
 
-fn collect_js(paths: &SitePaths, mode: BuildMode) -> Result<Vec<Asset>> {
+fn collect_js(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
     find_files(&paths.js, is_js)
         .map(|f| Asset::build_js(&f, mode))
         .collect()
 }
 
-pub fn collect_content(paths: &SitePaths) -> Result<Vec<Content>> {
+pub fn collect_content(paths: &LuaConfig) -> Result<Vec<Content>> {
     find_files(&paths.content, is_file)
         .filter(|f| !is_partial(f))
         .map(|f| Content::from_path(&f, &paths.content, ContentType::from_ext(&f)?))
         .collect()
 }
 
-pub fn collect_pages(paths: &SitePaths) -> Result<Vec<Content>> {
+pub fn collect_pages(paths: &LuaConfig) -> Result<Vec<Content>> {
     find_files(&paths.templates, is_file)
         .filter(|f| is_page(f))
         .map(|f| Content::from_path(&f, &paths.templates, ContentType::from_ext(&f)?))
         .collect()
 }
 
-fn collect_public_files(paths: &SitePaths) -> Vec<PublicFile> {
+fn collect_public_files(paths: &LuaConfig) -> Vec<PublicFile> {
     find_files(&paths.public, is_file)
         .map(|f| PublicFile {
             path: f,

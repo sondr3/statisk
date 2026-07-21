@@ -6,37 +6,37 @@ use crate::{
     asset::{Asset, PublicFile},
     build_mode::BuildMode,
     content::ContentType,
+    lua::LuaStatisk,
     minify::{self},
     site::Site,
-    statisk_config::StatiskConfig,
     templating::Templates,
     utils::{copy_file, write_file},
 };
 
 pub fn render_site(
-    config: &StatiskConfig,
+    config: &LuaStatisk,
     templates: &Templates,
     mode: BuildMode,
     site: &Site,
 ) -> Result<()> {
-    create_dest(&config.paths.out)?;
+    create_dest(&config.config.out_dir)?;
 
-    copy_public_files(&config.paths.out, &site.public_files)?;
-    write_assets(&config.paths.out, &site.assets)?;
+    copy_public_files(&config.config.out_dir, &site.public_files)?;
+    write_assets(&config.config.out_dir, &site.assets)?;
     write_content(config, mode, templates, site)?;
 
     Ok(())
 }
 
 pub fn write_content(
-    config: &StatiskConfig,
+    config: &LuaStatisk,
     mode: BuildMode,
     templates: &Templates,
     site: &Site,
 ) -> Result<()> {
     for page in site.pages.iter() {
         write_file(
-            &config.paths.out.join(&page.out_path),
+            &config.config.out_dir.join(&page.out_path),
             match (mode, page.kind) {
                 (BuildMode::Optimized, ContentType::XML | ContentType::Unknown) => {
                     page.render(mode, templates, site, config)?.into()

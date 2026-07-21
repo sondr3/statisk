@@ -6,7 +6,7 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 use tokio::sync::{mpsc, mpsc::Receiver};
 
-use crate::statisk_config::SitePaths;
+use crate::lua::LuaConfig;
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
 #[allow(clippy::upper_case_acronyms)]
@@ -48,7 +48,7 @@ impl From<&PathBuf> for Change {
 pub struct ChangeSet(pub HashSet<Change>);
 
 pub fn watcher(
-    paths: &SitePaths,
+    paths: &LuaConfig,
 ) -> Result<(
     Debouncer<RecommendedWatcher, RecommendedCache>,
     Receiver<ChangeSet>,

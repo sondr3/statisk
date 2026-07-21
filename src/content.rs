@@ -7,8 +7,8 @@ use serde::Serialize;
 use crate::{
     BuildMode,
     frontmatter::Frontmatter,
+    lua::LuaStatisk,
     site::Site,
-    statisk_config::StatiskConfig,
     templating::{TemplatePath, Templates, create_base_context},
     typst::{render_typst, typst_frontmatter},
     utils::{split_frontmatter, unprefixed_parent},
@@ -98,7 +98,7 @@ impl Content {
         mode: BuildMode,
         templates: &Templates,
         site: &Site,
-        config: &StatiskConfig,
+        config: &LuaStatisk,
     ) -> Result<String> {
         match self.kind {
             ContentType::HTML | ContentType::XML => {
@@ -120,7 +120,7 @@ impl Content {
         matches!(self.kind, ContentType::Typst | ContentType::HTML) && !self._is_special_page()
     }
 
-    pub fn context(&self, config: &StatiskConfig) -> Result<Value> {
+    pub fn context(&self, config: &LuaStatisk) -> Result<Value> {
         let content = match self.kind {
             ContentType::Typst => render_typst(&self.content, &self.source),
             _ => Ok(self.content.clone()),
@@ -152,7 +152,7 @@ impl Content {
         mode: BuildMode,
         templates: &Templates,
         site: &Site,
-        config: &StatiskConfig,
+        config: &LuaStatisk,
     ) -> Result<String> {
         let base_context = create_base_context(mode, config, site);
         let context = self.context(config)?;
@@ -165,7 +165,7 @@ impl Content {
         mode: BuildMode,
         templates: &Templates,
         site: &Site,
-        config: &StatiskConfig,
+        config: &LuaStatisk,
     ) -> Result<String> {
         let base_context = create_base_context(mode, config, site);
         let context = self.context(config)?;

@@ -1,38 +1,26 @@
 use std::{
-    fs::read_to_string,
+    clone::Clone,
     path::{Path, PathBuf},
 };
 
-use ahash::AHashMap;
-use anyhow::Result;
+use anyhow::{Context, Result};
+use mlua::{Lua, LuaSerdeExt, Table, Value, prelude::LuaResult};
 use serde::{Deserialize, Serialize};
-use tracing::debug;
 use url::Url;
 
-use crate::build_mode::BuildMode;
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct StatiskConfig {
-    pub site: SiteConfig,
-    pub author: Option<Author>,
-    #[serde(default)]
-    pub paths: SitePaths,
-    #[serde(default)]
-    pub extra: AHashMap<String, String>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct SiteConfig {
+#[derive(Debug, Deserialize, Serialize)]
+pub struct LuaSiteConfig {
     pub url: Url,
     pub title: String,
     pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct SitePaths {
+#[serde(default)]
+pub struct LuaConfig {
     #[serde(skip)]
     pub root: PathBuf,
-    pub out: PathBuf,
+    pub out_dir: PathBuf,
     pub templates: PathBuf,
     pub public: PathBuf,
     pub css: PathBuf,
@@ -40,11 +28,11 @@ pub struct SitePaths {
     pub content: PathBuf,
 }
 
-impl Default for SitePaths {
+impl Default for LuaConfig {
     fn default() -> Self {
         Self {
             root: PathBuf::from("./"),
-            out: PathBuf::from("_dist/"),
+            out_dir: PathBuf::from("_dist/"),
             templates: PathBuf::from("templates/"),
             public: PathBuf::from("public/"),
             css: PathBuf::from("css/"),
@@ -54,11 +42,11 @@ impl Default for SitePaths {
     }
 }
 
-impl SitePaths {
+impl LuaConfig {
     fn resolve(self, root: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
-            out: root.join(self.out),
+            out_dir: root.join(self.out_dir),
             templates: root.join(self.templates),
             public: root.join(self.public),
             css: root.join(self.css),
@@ -78,25 +66,43 @@ impl SitePaths {
     }
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+pub struct LuaStatisk {
+    pub site: LuaSiteConfig,
+    pub author: Option<LuaAuthor>,
+    #[serde(default)]
+    pub config: LuaConfig,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct Author {
+pub struct LuaAuthor {
     pub name: String,
     pub description: Option<String>,
     pub contact: Option<String>,
 }
 
-impl StatiskConfig {
-    pub fn from_path(root: &Path, mode: BuildMode) -> Result<StatiskConfig> {
-        let config = root.join("statisk.kdl");
-        let content = read_to_string(config)?;
-        let mut config: StatiskConfig = kdl::de::from_str(&content)?;
-        config.paths = config.paths.resolve(root);
-        if mode == BuildMode::Normal {
-            config.site.url = Url::parse("http://localhost:3000")?;
-        }
-
-        debug!("{:#?}", &config);
-
+impl LuaStatisk {
+    pub fn load(lua: &Lua, root: &Path) -> Result<Self> {
+        let config = root.join("statisk.lua");
+        let value: Value = lua
+            .load(config)
+            .eval()
+            .context("failed to load lua config")?;
+        let mut config: LuaStatisk = lua
+            .from_value(value)
+            .context("invalid statisk.lua config")?;
+        config.config = config.config.resolve(root);
         Ok(config)
     }
+}
+
+pub fn create_lua_context(_root: &Path) -> LuaResult<Lua> {
+    let lua = Lua::new();
+    let package: Table = lua.globals().get("package")?;
+    let loaded: Table = package.get("loaded")?;
+
+    let statisk_table = lua.create_table()?;
+    loaded.set("statisk", statisk_table)?;
+
+    Ok(lua)
 }

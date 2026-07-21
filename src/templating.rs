@@ -8,8 +8,8 @@ use minijinja_contrib::add_to_environment;
 
 use crate::{
     build_mode::BuildMode,
+    lua::LuaStatisk,
     site::Site,
-    statisk_config::StatiskConfig,
     utils::{filename, find_files, is_file, unprefixed_parent},
 };
 
@@ -55,7 +55,7 @@ pub struct Templates {
     pub templates: AHashMap<TemplatePath, Template>,
 }
 
-pub fn create_base_context(mode: BuildMode, config: &StatiskConfig, site: &Site) -> Value {
+pub fn create_base_context(mode: BuildMode, config: &LuaStatisk, site: &Site) -> Value {
     context! {
         mode => mode,
         is_dev => matches!(mode, BuildMode::Normal),

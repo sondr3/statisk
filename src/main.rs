@@ -5,11 +5,11 @@ mod compress;
 mod content;
 mod events;
 mod frontmatter;
+mod lua;
 mod minify;
 mod render;
 mod server;
 mod site;
-mod statisk_config;
 mod templating;
 mod typst;
 mod utils;
@@ -17,7 +17,7 @@ mod watcher;
 
 use std::{env::current_dir, time::Instant};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use clap::{CommandFactory, Parser};
 use time::UtcOffset;
 use tokio::sync::broadcast;
@@ -29,25 +29,25 @@ use crate::{
     build_mode::BuildMode,
     cli::{Cmds, Options, print_completion},
     events::Event,
+    lua::{LuaStatisk, create_lua_context},
     render::render_site,
     site::Site,
-    statisk_config::StatiskConfig,
     templating::Templates,
     watcher::{ChangeKind, ChangeSet, watcher},
 };
 
 fn rebuild_and_render(
-    config: &StatiskConfig,
+    config: &LuaStatisk,
     templates: &mut Templates,
     mode: BuildMode,
     site: &mut Site,
     changeset: &ChangeSet,
 ) -> Result<Site> {
     if changeset.0.iter().any(|c| c.kind == ChangeKind::Template) {
-        templates.reload(&config.paths.templates)?;
+        templates.reload(&config.config.templates)?;
     }
 
-    let next = site.rebuild(&config.paths, mode, changeset)?;
+    let next = site.rebuild(&config.config, mode, changeset)?;
     render_site(config, templates, mode, &next)?;
     Ok(next)
 }
@@ -78,10 +78,8 @@ async fn main() -> Result<()> {
         Some(Cmds::Build | Cmds::Serve) => BuildMode::Optimized,
     };
 
-    let config = match StatiskConfig::from_path(&root, mode) {
-        Ok(config) => config,
-        Err(err) => bail!("could not read config: {:?}", err),
-    };
+    let lua = create_lua_context(&root)?;
+    let config = LuaStatisk::load(&lua, &root)?;
 
     match opts.cmd {
         None | Some(Cmds::Dev) => {
@@ -103,11 +101,11 @@ async fn main() -> Result<()> {
     let now = Instant::now();
 
     let (tx, _) = broadcast::channel::<Event>(16);
-    let templates = Templates::new(&config.paths.templates)?;
+    let templates = Templates::new(&config.config.templates)?;
     let mut site = Site::new();
 
     if matches!(opts.cmd, None | Some(Cmds::Dev | Cmds::Build)) {
-        site = Site::build(&config.paths, mode)?;
+        site = Site::build(&config.config, mode)?;
         render_site(&config, &templates, mode, &site)?;
 
         let done = now.elapsed();
@@ -120,8 +118,8 @@ async fn main() -> Result<()> {
 
     match opts.cmd {
         None | Some(Cmds::Dev) => {
-            let root = config.paths.out.clone();
-            let (_debouncer, mut rx) = watcher(&config.paths)?;
+            let root = config.config.out_dir.clone();
+            let (_debouncer, mut rx) = watcher(&config.config)?;
 
             let sender = tx.clone();
             let mut templates = templates;
@@ -151,14 +149,14 @@ async fn main() -> Result<()> {
         Some(Cmds::Build) => {
             let now = Instant::now();
 
-            compress::folder(&config.paths.out)?;
+            compress::folder(&config.config.out_dir)?;
 
             let done = now.elapsed();
             tracing::info!("Finished compressing output in {:?}ms", done.as_millis());
         }
         Some(Cmds::Serve) => {
             tracing::info!("serving site at http://localhost:3000/...");
-            server::create(&config.paths.out, tx).await?;
+            server::create(&config.config.out_dir, tx).await?;
         }
         Some(Cmds::Completion { .. }) => unreachable!(),
     }
