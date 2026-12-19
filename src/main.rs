@@ -48,15 +48,15 @@ fn rebuild_and_render(
         templates.reload(&config.config.templates)?;
     }
 
-    let (next, render) = site.rebuild(config, mode, changeset)?;
+    let (mut next, render) = site.rebuild(config, mode, changeset)?;
     match render {
         Render::Everything => {
             tracing::debug!("rendering everything");
-            render_site(config, templates, mode, &next)?;
+            render_site(config, templates, mode, &mut next)?;
         }
         Render::Pages { out_paths, stale } => {
             tracing::debug!("rendering {out_paths:?}, removing {stale:?}");
-            render_pages(config, templates, mode, &next, &out_paths, &stale)?;
+            render_pages(config, templates, mode, &mut next, &out_paths, &stale)?;
         }
     }
     Ok(next)
@@ -117,7 +117,7 @@ async fn main() -> Result<()> {
 
     if matches!(opts.cmd, None | Some(Cmds::Dev | Cmds::Build)) {
         site = Site::build(&config, mode)?;
-        render_site(&config, &templates, mode, &site)?;
+        render_site(&config, &templates, mode, &mut site)?;
 
         let done = now.elapsed();
         tracing::info!(

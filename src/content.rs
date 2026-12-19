@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
 
 use anyhow::{Context, Result, anyhow, bail};
 use jiff::civil::Date;
@@ -12,7 +15,7 @@ use crate::{
     frontmatter::Frontmatter,
     lua::{LuaStatisk, OutputId},
     site::Site,
-    templating::{TemplatePath, Templates, create_base_context},
+    templating::{TemplatePath, Templates, TrackedPages, create_base_context},
     typst::{render_typst, typst_frontmatter},
     utils::{split_frontmatter, unprefixed_parent},
 };
@@ -38,6 +41,11 @@ impl ContentType {
             },
         }
     }
+}
+
+pub struct Rendered {
+    pub output: String,
+    pub uses_pages: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -175,14 +183,29 @@ impl Content {
         templates: &Templates,
         site: &Site,
         config: &LuaStatisk,
-    ) -> Result<String> {
-        match self.kind {
-            ContentType::HTML | ContentType::XML => {
-                self.render_template(mode, templates, site, config)
-            }
-            ContentType::Typst => self.render_content(mode, templates, site, config),
-            ContentType::Unknown => bail!("Cannot render unknown files"),
+    ) -> Result<Rendered> {
+        if self.kind == ContentType::Unknown {
+            bail!("Cannot render unknown files");
         }
+
+        let (pages, used) = TrackedPages::wrap(&self.visible_pages(site, config)?);
+        let base_context = create_base_context(mode, config, site, pages);
+        let context = self.context(config)?;
+        let context = context! { ..base_context, ..context };
+
+        let output = match self.kind {
+            ContentType::Typst => templates.render_template(&self.layout(), context)?,
+            _ => {
+                let env = templates.environment.acquire_env()?;
+                let template = env.template_from_str(&self.content)?;
+                template.render(context).context("Could not render")?
+            }
+        };
+
+        Ok(Rendered {
+            output,
+            uses_pages: used.load(Ordering::Relaxed),
+        })
     }
 
     pub fn _filename(&self) -> String {
@@ -221,36 +244,6 @@ impl Content {
             Some(layout) => TemplatePath(None, layout.to_string()),
             None => TemplatePath(self.dir.clone(), "page".to_string()),
         }
-    }
-
-    fn render_content(
-        &self,
-        mode: BuildMode,
-        templates: &Templates,
-        site: &Site,
-        config: &LuaStatisk,
-    ) -> Result<String> {
-        let pages = self.visible_pages(site, config)?;
-        let base_context = create_base_context(mode, config, site, &pages);
-        let context = self.context(config)?;
-        let context = context! { ..base_context, ..context };
-        templates.render_template(&self.layout(), context)
-    }
-
-    fn render_template(
-        &self,
-        mode: BuildMode,
-        templates: &Templates,
-        site: &Site,
-        config: &LuaStatisk,
-    ) -> Result<String> {
-        let pages = self.visible_pages(site, config)?;
-        let base_context = create_base_context(mode, config, site, &pages);
-        let context = self.context(config)?;
-        let context = context! { ..base_context, ..context };
-        let env = templates.environment.acquire_env()?;
-        let template = env.template_from_str(&self.content)?;
-        template.render(context).context("Could not render")
     }
 }
 

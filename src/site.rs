@@ -27,6 +27,7 @@ pub struct Site {
     pub assets: Vec<Asset>,
     pub pages: Vec<Content>,
     pub public_files: Vec<PublicFile>,
+    pub uses_pages: Option<HashSet<PathBuf>>,
 }
 
 impl Site {
@@ -35,6 +36,7 @@ impl Site {
             assets: vec![],
             pages: vec![],
             public_files: vec![],
+            uses_pages: None,
         }
     }
 
@@ -59,6 +61,7 @@ impl Site {
             pages,
             assets,
             public_files,
+            uses_pages: None,
         })
     }
 
@@ -116,6 +119,7 @@ impl Site {
             pages,
             assets,
             public_files,
+            uses_pages: None,
         };
         Ok((site, Render::Everything))
     }
@@ -152,6 +156,14 @@ impl Site {
 
         let render = if summaries(&self.pages, config)? == summaries(&pages, config)? {
             Render::Pages { out_paths, stale }
+        } else if let Some(uses_pages) = &self.uses_pages {
+            let mut out_paths = out_paths;
+            for page in &pages {
+                if uses_pages.contains(&page.out_path) && !out_paths.contains(&page.out_path) {
+                    out_paths.push(page.out_path.clone());
+                }
+            }
+            Render::Pages { out_paths, stale }
         } else {
             Render::Everything
         };
@@ -160,6 +172,7 @@ impl Site {
             pages,
             assets: self.assets.clone(),
             public_files: self.public_files.clone(),
+            uses_pages: self.uses_pages.clone(),
         };
         Ok((site, render))
     }
@@ -259,6 +272,7 @@ mod tests {
     use crate::{
         build_mode::BuildMode,
         lua::{LuaStatisk, create_lua_context},
+        render::{render_pages, render_site},
         templating::Templates,
         utils::{find_files, is_file},
         watcher::{Change, ChangeKind, ChangeSet},
@@ -341,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn frontmatter_edit_renders_everything() {
+    fn frontmatter_edit_before_any_render_renders_everything() {
         let render = rebuild_after("frontmatter", |s| {
             s.edit(
                 "templates/index.html",
@@ -353,11 +367,79 @@ mod tests {
     }
 
     #[test]
-    fn removed_page_renders_everything() {
+    fn removed_page_before_any_render_renders_everything() {
         let render = rebuild_after("removed", |s| {
             std::fs::remove_file(s.0.join("templates/index.html")).unwrap()
         });
         assert!(matches!(render, Render::Everything));
+    }
+
+    fn rendered_rebuild_after(name: &str, change: impl Fn(&Scratch)) -> (Vec<PathBuf>, Site) {
+        let scratch = Scratch::new(name);
+        let config = load_config(&scratch.0, OUTPUTS).unwrap();
+        let templates = Templates::new(&config.config.templates).unwrap();
+        let mut site = Site::build(&config, BuildMode::Normal).unwrap();
+        render_site(&config, &templates, BuildMode::Normal, &mut site).unwrap();
+
+        change(&scratch);
+        let changeset = changes(&[("templates/index.html", ChangeKind::Template)]);
+        let (mut next, render) = site
+            .rebuild(&config, BuildMode::Normal, &changeset)
+            .unwrap();
+        let Render::Pages {
+            mut out_paths,
+            stale,
+        } = render
+        else {
+            panic!("expected a partial render");
+        };
+        render_pages(
+            &config,
+            &templates,
+            BuildMode::Normal,
+            &mut next,
+            &out_paths,
+            &stale,
+        )
+        .unwrap();
+        out_paths.sort();
+        (out_paths, next)
+    }
+
+    #[test]
+    fn rendering_records_which_pages_read_pages() {
+        let (_, site) = rendered_rebuild_after("records", |_| {});
+        let uses_pages = site.uses_pages.unwrap();
+        assert_eq!(uses_pages.len(), 1);
+        assert!(uses_pages.contains(Path::new("sitemap.xml")));
+    }
+
+    #[test]
+    fn summary_change_renders_only_pages_reading_pages() {
+        let (out_paths, _) = rendered_rebuild_after("summary", |s| {
+            s.edit(
+                "templates/index.html",
+                r#"title = "Home""#,
+                r#"title = "Start""#,
+            )
+        });
+        assert_eq!(
+            out_paths,
+            vec![PathBuf::from("index.html"), PathBuf::from("sitemap.xml")]
+        );
+    }
+
+    #[test]
+    fn a_page_that_starts_reading_pages_is_tracked() {
+        let (out_paths, site) = rendered_rebuild_after("starts", |s| {
+            s.edit(
+                "templates/index.html",
+                "Hello World!",
+                "{{ pages | length }} pages",
+            )
+        });
+        assert_eq!(out_paths, vec![PathBuf::from("index.html")]);
+        assert!(site.uses_pages.unwrap().contains(Path::new("index.html")));
     }
 
     #[test]
@@ -518,6 +600,7 @@ mod tests {
             .find(|p| p.out_path == Path::new(out_path))
             .unwrap();
         page.render(BuildMode::Normal, &templates, &site, &config)
+            .map(|rendered| rendered.output)
     }
 
     #[test]

@@ -1,8 +1,18 @@
-use std::{fs::read_to_string, path::Path};
+use std::{
+    fs::read_to_string,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use ahash::AHashMap;
 use anyhow::{Context, Result, anyhow};
-use minijinja::{Environment, State, Value, context, path_loader};
+use minijinja::{
+    Environment, State, Value, context, path_loader,
+    value::{Enumerator, Object, ObjectRepr},
+};
 use minijinja_autoreload::AutoReloader;
 use minijinja_contrib::add_to_environment;
 
@@ -56,11 +66,44 @@ pub struct Templates {
     pub templates: AHashMap<TemplatePath, Template>,
 }
 
+#[derive(Debug)]
+pub struct TrackedPages {
+    pages: Vec<Value>,
+    used: Arc<AtomicBool>,
+}
+
+impl TrackedPages {
+    pub fn wrap(pages: &[PageSummary]) -> (Value, Arc<AtomicBool>) {
+        let used = Arc::new(AtomicBool::new(false));
+        let tracked = TrackedPages {
+            pages: pages.iter().map(Value::from_serialize).collect(),
+            used: used.clone(),
+        };
+        (Value::from_object(tracked), used)
+    }
+}
+
+impl Object for TrackedPages {
+    fn repr(self: &Arc<Self>) -> ObjectRepr {
+        ObjectRepr::Seq
+    }
+
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        self.used.store(true, Ordering::Relaxed);
+        self.pages.get(key.as_usize()?).cloned()
+    }
+
+    fn enumerate(self: &Arc<Self>) -> Enumerator {
+        self.used.store(true, Ordering::Relaxed);
+        Enumerator::Seq(self.pages.len())
+    }
+}
+
 pub fn create_base_context(
     mode: BuildMode,
     config: &LuaStatisk,
     site: &Site,
-    pages: &[PageSummary],
+    pages: Value,
 ) -> Value {
     context! {
         mode => mode,
@@ -144,9 +187,30 @@ impl Templates {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::{path::PathBuf, sync::atomic::Ordering};
 
-    use crate::templating::{is_page, is_template};
+    use minijinja::{Environment, context};
+
+    use crate::templating::{TrackedPages, is_page, is_template};
+
+    fn reads_pages(source: &str) -> bool {
+        let (pages, used) = TrackedPages::wrap(&[]);
+        Environment::new()
+            .render_str(source, context! { pages => pages, other => 1 })
+            .unwrap();
+        used.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn tracked_pages_notice_every_kind_of_read() {
+        assert!(!reads_pages("{{ other }}"));
+        assert!(!reads_pages("{% set copy = pages %}{{ other }}"));
+        assert!(reads_pages("{% for page in pages %}{% endfor %}"));
+        assert!(reads_pages("{% if pages %}yes{% endif %}"));
+        assert!(reads_pages("{{ pages | length }}"));
+        assert!(reads_pages("{{ pages[0] }}"));
+        assert!(reads_pages("{{ pages }}"));
+    }
 
     #[test]
     fn test_is_page() {
