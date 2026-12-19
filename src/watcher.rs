@@ -1,9 +1,9 @@
 use std::{
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
-use ahash::HashSet;
+use ahash::{HashMap, HashSet};
 use anyhow::Result;
 use globset::GlobSet;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode};
@@ -92,6 +92,18 @@ pub fn classify(config: &LuaConfig, watched: &[GlobSet], path: &Path) -> Option<
     })
 }
 
+#[derive(Default)]
+struct Fingerprints(HashMap<PathBuf, Option<(SystemTime, u64)>>);
+
+impl Fingerprints {
+    fn changed(&mut self, path: &Path) -> bool {
+        let current = std::fs::metadata(path)
+            .ok()
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        self.0.insert(path.to_path_buf(), current) != Some(current)
+    }
+}
+
 pub fn watcher(
     config: &LuaStatisk,
 ) -> Result<(
@@ -101,22 +113,30 @@ pub fn watcher(
     let root = config.config.root.clone();
     let paths = config.config.clone();
     let watched: Vec<GlobSet> = config.outputs.iter().map(|o| o.globs.clone()).collect();
+    let mut fingerprints = Fingerprints::default();
     let (tx, rx) = mpsc::channel(16);
     let mut debouncer = new_debouncer(
         Duration::from_millis(250),
         None,
         move |res: DebounceEventResult| match res {
             Ok(events) => {
-                let changes: HashSet<_> = events
-                    .iter()
-                    .filter_map(|f| match f.kind {
-                        EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_) => {
-                            Some(f.paths.iter().filter_map(|p| classify(&paths, &watched, p)))
+                let mut changes = HashSet::default();
+                for event in events.iter() {
+                    if !matches!(
+                        event.kind,
+                        EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+                    ) {
+                        continue;
+                    }
+
+                    for path in &event.paths {
+                        if let Some(change) = classify(&paths, &watched, path)
+                            && fingerprints.changed(path)
+                        {
+                            changes.insert(change);
                         }
-                        _ => None,
-                    })
-                    .flatten()
-                    .collect();
+                    }
+                }
 
                 let _ = tx.blocking_send(ChangeSet(changes));
             }
@@ -133,7 +153,7 @@ mod tests {
 
     use globset::{Glob, GlobSet, GlobSetBuilder};
 
-    use super::{ChangeKind, classify};
+    use super::{ChangeKind, Fingerprints, classify};
     use crate::lua::LuaConfig;
 
     fn config() -> LuaConfig {
@@ -211,6 +231,24 @@ mod tests {
     fn out_dir_is_never_reloadable() {
         let watched = globs(&["**"]);
         assert_eq!(kind(&watched, "/site/_dist/index.html"), None);
+    }
+
+    #[test]
+    fn repeated_events_for_an_untouched_file_are_dropped() {
+        let file = std::env::temp_dir().join(format!("statisk-{}-fingerprint", std::process::id()));
+        std::fs::write(&file, "one").unwrap();
+        let mut fingerprints = Fingerprints::default();
+
+        assert!(fingerprints.changed(&file));
+        assert!(!fingerprints.changed(&file));
+
+        std::fs::write(&file, "longer").unwrap();
+        assert!(fingerprints.changed(&file));
+        assert!(!fingerprints.changed(&file));
+
+        std::fs::remove_file(&file).unwrap();
+        assert!(fingerprints.changed(&file));
+        assert!(!fingerprints.changed(&file));
     }
 
     #[test]
