@@ -1,15 +1,29 @@
-amends "package://github.com/jdx/hk/releases/download/v1.49.0/hk@1.49.0#/Config.pkl"
-import "package://github.com/jdx/hk/releases/download/v1.49.0/hk@1.49.0#/Builtins.pkl"
+amends "package://github.com/jdx/hk/releases/download/v2.17.0/hk@2.17.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.17.0/hk@2.17.0#/Builtins.pkl"
 
 local linters = new Mapping<String, Step> {
-    ["cargo-fmt"] = (Builtins.cargo_fmt) {
-        check = "cargo +nightly fmt --check"
-        fix = "cargo +nightly fmt"
-    }
     ["cargo-check"] = (Builtins.cargo_check) {
         check = "cargo check --quiet"
     }
     ["cargo-clippy"] = Builtins.cargo_clippy
+    ["cargo-fmt"] = (Builtins.cargo_fmt) {
+        check = "cargo +nightly fmt --check --manifest-path {{workspace_indicator}}"
+        check_list_files = "cargo +nightly fmt --check --manifest-path {{workspace_indicator}} -- --files-with-diff"
+        fix = "cargo +nightly fmt --manifest-path {{workspace_indicator}}"
+    }
+    ["tombi"] = Builtins.tombi_format
+    ["execuetion"] {
+        glob = ".github/workflows/**"
+        check = "execuetion --check"
+        fix = "execuetion"
+    }
+}
+
+local testers = new Mapping<String, Step> {
+    ["nextest"] {
+        glob = "**/*.rs"
+        check = "cargo nextest run"
+    }
 }
 
 hooks {
@@ -17,6 +31,9 @@ hooks {
         fix = true
         stash = "git"
         steps = linters
+    }
+    ["pre-push"] {
+        steps = testers
     }
     ["fix"] {
         fix = true

@@ -1,3 +1,20 @@
 [tools]
+cargo-insta = "latest"
+"github:nextest-rs/nextest" = "latest"
 hk = "latest"
 pkl = "latest"
+tombi = "latest"
+"github:sondr3/execuetion" = "latest"
+
+[tasks.test]
+run = "cargo nextest run"
+
+[settings]
+lockfile = true
+locked = true
+
+[env]
+HK_MISE = 1
+
+[hooks]
+postinstall = "hk install --mise"
