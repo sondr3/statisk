@@ -29,9 +29,8 @@ fn build_manpages(outdir: &Path) -> Result<(), Error> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let out_dir = match env::var_os("OUT_DIR") {
-        None => return Ok(()),
-        Some(out_dir) => out_dir,
+    let Some(out_dir) = env::var_os("OUT_DIR") else {
+        return Ok(());
     };
 
     let out_path = PathBuf::from(out_dir);

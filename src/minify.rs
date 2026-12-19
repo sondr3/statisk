@@ -12,8 +12,8 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 use simple_minify_html::minify;
 
-pub fn html(content: &str) -> Result<Vec<u8>> {
-    Ok(minify(content.as_bytes(), None))
+pub fn html(content: &str) -> Vec<u8> {
+    minify(content.as_bytes(), None)
 }
 
 pub fn js(content: &str, kind: Option<SourceType>) -> String {
@@ -35,7 +35,7 @@ pub fn js(content: &str, kind: Option<SourceType>) -> String {
 
 pub fn css(content: &str) -> Result<String> {
     let mut stylesheet = StyleSheet::parse(content, ParserOptions::default())
-        .map_err(|e| anyhow::anyhow!("{:?}", e))?;
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
 
     let targets = Targets {
         browsers: Browsers::from_browserslist(["> .5% and last 5 versions"])?,
@@ -78,7 +78,7 @@ mod tests {
 </html>        
         "#
         .trim();
-        let minified = String::from_utf8(super::html(html).unwrap()).unwrap();
+        let minified = String::from_utf8(super::html(html)).unwrap();
         insta::assert_snapshot!(minified);
     }
 }

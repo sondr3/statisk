@@ -149,7 +149,7 @@ pub fn watcher(
         move |res: DebounceEventResult| match res {
             Ok(events) => {
                 let mut changes = HashSet::default();
-                for event in events.iter() {
+                for event in &events {
                     if !matches!(
                         event.kind,
                         EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
@@ -177,15 +177,14 @@ pub fn watcher(
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     use globset::{Glob, GlobSet, GlobSetBuilder};
 
     use super::{ChangeKind, Fingerprints, classify};
     use crate::{ignorer::StatiskIgnore, lua::LuaConfig};
 
-    fn config() -> LuaConfig {
-        let root = Path::new("/site");
+    fn config(root: &Path) -> LuaConfig {
         LuaConfig {
             root: root.to_path_buf(),
             out_dir: root.join("_dist"),
@@ -205,141 +204,91 @@ mod tests {
         vec![builder.build().unwrap()]
     }
 
-    fn kind(watched: &[GlobSet], path: &str) -> Option<ChangeKind> {
-        let ignore = StatiskIgnore::new(Path::new("/site")).unwrap();
-        classify(&config(), &ignore, watched, Path::new(path)).map(|c| c.kind)
+    fn kind(root: &Path, watched: &[GlobSet], path: &str) -> Option<ChangeKind> {
+        let ignore = StatiskIgnore::new(root).unwrap();
+        classify(&config(root), &ignore, watched, &root.join(path)).map(|c| c.kind)
     }
 
     #[test]
-    fn hardcoded_directories() {
-        assert_eq!(
-            kind(&[], "/site/content/pages/a.typ"),
-            Some(ChangeKind::Content)
-        );
-        assert_eq!(
-            kind(&[], "/site/templates/index.html"),
-            Some(ChangeKind::Template)
-        );
-        assert_eq!(
-            kind(&[], "/site/templates/_base.html"),
-            Some(ChangeKind::Layout)
-        );
-        assert_eq!(
-            kind(&[], "/site/templates/pages/[page].html"),
-            Some(ChangeKind::Layout)
-        );
-        assert_eq!(kind(&[], "/site/css/styles.css"), Some(ChangeKind::CSS));
-        assert_eq!(kind(&[], "/site/js/app.mjs"), Some(ChangeKind::JS));
-        assert_eq!(
-            kind(&[], "/site/public/robots.txt"),
-            Some(ChangeKind::Public)
-        );
+    fn paths_are_classified_by_directory_and_extension() {
+        for (path, expected) in [
+            ("content/pages/a.typ", Some(ChangeKind::Content)),
+            ("templates/index.html", Some(ChangeKind::Template)),
+            ("templates/_base.html", Some(ChangeKind::Layout)),
+            ("templates/pages/[page].html", Some(ChangeKind::Layout)),
+            ("css/styles.css", Some(ChangeKind::CSS)),
+            ("js/app.mjs", Some(ChangeKind::JS)),
+            ("public/robots.txt", Some(ChangeKind::Public)),
+            ("templates/sitemap.xml", None),
+            ("statisk.lua", None),
+            ("/elsewhere/css/styles.css", None),
+        ] {
+            assert_eq!(kind(Path::new("/site"), &[], path), expected, "{path}");
+        }
     }
 
     #[test]
-    fn unrelated_paths_are_ignored() {
-        assert_eq!(kind(&[], "/site/templates/sitemap.xml"), None);
-        assert_eq!(kind(&[], "/site/statisk.lua"), None);
-        assert_eq!(kind(&[], "/elsewhere/css/styles.css"), None);
+    fn output_watch_globs_make_paths_reloadable_outside_the_out_dir() {
+        let watched = globs(&["templates/sitemap.xml", "data/*.json", "_dist/**"]);
+        for (path, expected) in [
+            ("templates/sitemap.xml", Some(ChangeKind::Watched)),
+            ("data/posts.json", Some(ChangeKind::Watched)),
+            ("_dist/index.html", None),
+        ] {
+            assert_eq!(kind(Path::new("/site"), &watched, path), expected, "{path}");
+        }
     }
 
     #[test]
-    fn output_watch_sets_make_paths_reloadable() {
-        let watched = globs(&["templates/sitemap.xml", "data/*.json"]);
-        assert_eq!(
-            kind(&watched, "/site/templates/sitemap.xml"),
-            Some(ChangeKind::Watched)
-        );
-        assert_eq!(
-            kind(&watched, "/site/data/posts.json"),
-            Some(ChangeKind::Watched)
-        );
-    }
-
-    #[test]
-    fn out_dir_is_never_reloadable() {
-        let watched = globs(&["**"]);
-        assert_eq!(kind(&watched, "/site/_dist/index.html"), None);
-    }
-
-    #[test]
-    fn repeated_events_for_an_untouched_file_are_dropped() {
-        let file = std::env::temp_dir().join(format!("statisk-{}-fingerprint", std::process::id()));
-        std::fs::write(&file, "one").unwrap();
-        let mut fingerprints = Fingerprints::default();
-
-        assert!(fingerprints.changed(&file));
-        assert!(!fingerprints.changed(&file));
-
-        std::fs::write(&file, "longer").unwrap();
-        assert!(fingerprints.changed(&file));
-        assert!(!fingerprints.changed(&file));
-
-        std::fs::remove_file(&file).unwrap();
-        assert!(fingerprints.changed(&file));
-        assert!(!fingerprints.changed(&file));
-    }
-
-    #[test]
-    fn seeded_files_only_count_once_they_change() {
-        let root = std::env::temp_dir().join(format!("statisk-{}-seed", std::process::id()));
-        let public = root.join("public");
-        std::fs::create_dir_all(&public).unwrap();
-        let file = public.join("robots.txt");
-        std::fs::write(&file, "one").unwrap();
-
-        let config = LuaConfig {
-            root: root.clone(),
-            out_dir: root.join("_dist"),
-            templates: root.join("templates"),
-            public: public.clone(),
-            css: root.join("css"),
-            js: root.join("js"),
-            content: root.join("content"),
-        };
-        let mut fingerprints = Fingerprints::default();
-        fingerprints.seed(&config);
-
-        assert!(!fingerprints.changed(&file));
-        assert!(!fingerprints.changed(&public));
-        std::fs::write(&file, "longer").unwrap();
-        assert!(fingerprints.changed(&file));
-
-        std::fs::remove_dir_all(&root).unwrap();
+    fn changes_carry_root_relative_paths() {
+        let root = Path::new("/site");
+        let ignore = StatiskIgnore::new(root).unwrap();
+        let change = classify(&config(root), &ignore, &[], &root.join("css/styles.css")).unwrap();
+        assert_eq!(change.path, Path::new("css/styles.css"));
     }
 
     #[test]
     fn ignored_paths_are_not_reloadable() {
-        let root = std::env::temp_dir().join(format!("statisk-{}-ignore", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         std::fs::write(root.join(".gitignore"), "*.draft.typ\n").unwrap();
         std::fs::write(root.join(".statiskignore"), "!keep.draft.typ\nprivate/\n").unwrap();
 
-        let config = LuaConfig {
-            root: root.clone(),
-            out_dir: root.join("_dist"),
-            templates: root.join("templates"),
-            public: root.join("public"),
-            css: root.join("css"),
-            js: root.join("js"),
-            content: root.join("content"),
-        };
-        let ignore = StatiskIgnore::new(&root).unwrap();
-        let kind = |path: &str| classify(&config, &ignore, &[], &root.join(path)).map(|c| c.kind);
-
-        assert_eq!(kind("content/post.typ"), Some(ChangeKind::Content));
-        assert_eq!(kind("content/post.draft.typ"), None);
-        assert_eq!(kind("content/keep.draft.typ"), Some(ChangeKind::Content));
-        assert_eq!(kind("public/private/notes.txt"), None);
-        assert_eq!(kind("public/robots.txt"), Some(ChangeKind::Public));
-
-        std::fs::remove_dir_all(&root).unwrap();
+        for (path, expected) in [
+            ("content/post.typ", Some(ChangeKind::Content)),
+            ("content/post.draft.typ", None),
+            ("content/keep.draft.typ", Some(ChangeKind::Content)),
+            ("public/private/notes.txt", None),
+            ("public/robots.txt", Some(ChangeKind::Public)),
+        ] {
+            assert_eq!(kind(root, &[], path), expected, "{path}");
+        }
     }
 
     #[test]
-    fn paths_are_root_relative() {
-        let ignore = StatiskIgnore::new(Path::new("/site")).unwrap();
-        let change = classify(&config(), &ignore, &[], Path::new("/site/css/styles.css")).unwrap();
-        assert_eq!(change.path, PathBuf::from("css/styles.css"));
+    fn fingerprints_only_report_files_that_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let public = dir.path().join("public");
+        let seeded = public.join("robots.txt");
+        let unseeded = dir.path().join("notes.txt");
+        std::fs::create_dir(&public).unwrap();
+        std::fs::write(&seeded, "one").unwrap();
+        std::fs::write(&unseeded, "one").unwrap();
+
+        let mut fingerprints = Fingerprints::default();
+        fingerprints.seed(&config(dir.path()));
+
+        assert!(!fingerprints.changed(&seeded));
+        assert!(!fingerprints.changed(&public));
+        assert!(fingerprints.changed(&unseeded));
+        assert!(!fingerprints.changed(&unseeded));
+
+        std::fs::write(&seeded, "longer").unwrap();
+        assert!(fingerprints.changed(&seeded));
+        assert!(!fingerprints.changed(&seeded));
+
+        std::fs::remove_file(&seeded).unwrap();
+        assert!(fingerprints.changed(&seeded));
+        assert!(!fingerprints.changed(&seeded));
     }
 }

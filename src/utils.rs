@@ -78,7 +78,7 @@ pub fn digest_filename(filename: &Path, content: &str) -> PathBuf {
     let digest = Sha1::from(content).hexdigest();
     let hash = digest.split_at(8).0;
     let Some(extension) = filename.extension() else {
-        panic!("No extension found for {filename:?}");
+        panic!("No extension found for {}", filename.display());
     };
 
     let path = PathBuf::from(filename).with_extension(hash);
@@ -94,8 +94,7 @@ pub fn filename(path: impl Into<PathBuf>) -> String {
 
 pub fn _extension(path: &Path) -> String {
     path.extension()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default()
+        .map_or_default(|p| p.to_string_lossy().to_string())
 }
 
 pub mod toml_date_jiff_serde {
@@ -111,12 +110,17 @@ pub mod toml_date_jiff_serde {
         match s.date {
             None => Ok(None),
             Some(date) => Ok(Some(
-                Date::new(date.year as i16, date.month as i8, date.day as i8)
-                    .map_err(serde::de::Error::custom)?,
+                Date::new(
+                    date.year.cast_signed(),
+                    date.month.cast_signed(),
+                    date.day.cast_signed(),
+                )
+                .map_err(serde::de::Error::custom)?,
             )),
         }
     }
 
+    #[allow(clippy::ref_option, clippy::trivially_copy_pass_by_ref)]
     pub fn serialize<S>(date: &Option<Date>, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,

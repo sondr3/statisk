@@ -120,7 +120,9 @@ pub fn typst_frontmatter(input: &str, source: &Path) -> Result<Value> {
             // Check if file starts with _ and ends with .typ
             if let Some(filename) = path.file_name().and_then(|n| n.to_str())
                 && filename.starts_with('_')
-                && filename.ends_with(".typ")
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("typ"))
             {
                 // Read file contents
                 if let Ok(bytes) = fs::read(&path) {
@@ -169,7 +171,9 @@ pub fn render_typst(input: &str, source: &Path) -> Result<String> {
             // Check if file starts with _ and ends with .typ
             if let Some(filename) = path.file_name().and_then(|n| n.to_str())
                 && filename.starts_with('_')
-                && filename.ends_with(".typ")
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("typ"))
             {
                 // Read file contents
                 if let Ok(bytes) = fs::read(&path) {
@@ -188,18 +192,18 @@ pub fn render_typst(input: &str, source: &Path) -> Result<String> {
 
     for warning in warnings {
         if !warning.message.contains("html export") {
-            eprintln!("Warning: {:?}", warning);
+            eprintln!("Warning: {warning:?}");
         }
     }
 
     let output = match output {
         Ok(output) => output,
-        Err(err) => anyhow::bail!("Failed to compile Typst document: {:?}", err),
+        Err(err) => anyhow::bail!("Failed to compile Typst document: {err:?}"),
     };
 
     let result = match typst_html::html(&output, &HtmlOptions::default()) {
         Ok(res) => res,
-        Err(err) => anyhow::bail!("Failed to render Typst document: {:?}", err),
+        Err(err) => anyhow::bail!("Failed to render Typst document: {err:?}"),
     };
 
     let start = result

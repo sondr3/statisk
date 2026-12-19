@@ -158,7 +158,7 @@ async fn main() -> Result<()> {
                     }
                     Err(err) => {
                         tracing::debug!("build error: {err:?}");
-                        tracing::error!("build failed, ignoring...")
+                        tracing::error!("build failed, ignoring...");
                     }
                 }
             }

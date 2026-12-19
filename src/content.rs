@@ -55,7 +55,7 @@ pub struct Content {
     pub dir: Option<String>,
     pub url: String,
     pub frontmatter: Frontmatter,
-    pub content: String,
+    pub body: String,
     pub kind: ContentType,
     pub output: Option<OutputId>,
 }
@@ -109,7 +109,7 @@ impl Content {
             let included = match output {
                 Some(output) => output
                     .includes(&summary)
-                    .map_err(|err| anyhow!("filter failed for {:?}: {err}", self.source))?,
+                    .map_err(|err| anyhow!("filter failed for {}: {err}", self.source.display()))?,
                 None => true,
             };
             if included {
@@ -125,22 +125,19 @@ impl Content {
         let stem = path.file_stem().unwrap().to_string_lossy();
         let stem = stem.as_ref();
 
-        let (frontmatter, content): (Frontmatter, String) = match kind {
-            ContentType::Typst => {
-                let value = typst_frontmatter(&file, path)?;
-                let json = serde_json::to_value(value)?;
-                let fm: Frontmatter = serde_json::from_value(json)?;
-                (fm, file.clone())
-            }
-            _ => {
-                let (frontmatter, content) = split_frontmatter(&file);
-                let frontmatter = match (kind, frontmatter) {
-                    (ContentType::XML, None) => Frontmatter::empty(),
-                    (_, Some(fm)) => Frontmatter::deserialize(&fm)?,
-                    _ => bail!("Missing frontmatter in content"),
-                };
-                (frontmatter, content)
-            }
+        let (frontmatter, body): (Frontmatter, String) = if kind == ContentType::Typst {
+            let value = typst_frontmatter(&file, path)?;
+            let json = serde_json::to_value(value)?;
+            let fm: Frontmatter = serde_json::from_value(json)?;
+            (fm, file.clone())
+        } else {
+            let (frontmatter, body) = split_frontmatter(&file);
+            let frontmatter = match (kind, frontmatter) {
+                (ContentType::XML, None) => Frontmatter::empty(),
+                (_, Some(fm)) => Frontmatter::deserialize(&fm)?,
+                _ => bail!("Missing frontmatter in content"),
+            };
+            (frontmatter, body)
         };
 
         let dir = unprefixed_parent(path, root);
@@ -149,8 +146,7 @@ impl Content {
         let url = frontmatter.url(
             &out_path
                 .parent()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_default(),
+                .map_or_default(|p| p.to_string_lossy().to_string()),
         );
 
         Ok(Content {
@@ -159,7 +155,7 @@ impl Content {
             kind,
             out_path,
             dir,
-            content,
+            body,
             frontmatter,
             output: None,
         })
@@ -189,17 +185,16 @@ impl Content {
         }
 
         let (pages, used) = TrackedPages::wrap(&self.visible_pages(site, config)?);
-        let base_context = create_base_context(mode, config, site, pages);
+        let base_context = create_base_context(mode, config, site, &pages);
         let context = self.context(config)?;
         let context = context! { ..base_context, ..context };
 
-        let output = match self.kind {
-            ContentType::Typst => templates.render_template(&self.layout(), context)?,
-            _ => {
-                let env = templates.environment.acquire_env()?;
-                let template = env.template_from_str(&self.content)?;
-                template.render(context).context("Could not render")?
-            }
+        let output = if self.kind == ContentType::Typst {
+            templates.render_template(&self.layout(), context)?
+        } else {
+            let env = templates.environment.acquire_env()?;
+            let template = env.template_from_str(&self.body)?;
+            template.render(context).context("Could not render")?
         };
 
         Ok(Rendered {
@@ -215,14 +210,10 @@ impl Content {
         )
     }
 
-    pub fn _is_public_page(&self) -> bool {
-        matches!(self.kind, ContentType::Typst | ContentType::HTML) && !self._is_special_page()
-    }
-
     pub fn context(&self, config: &LuaStatisk) -> Result<Value> {
         let content = match self.kind {
-            ContentType::Typst => render_typst(&self.content, &self.source),
-            _ => Ok(self.content.clone()),
+            ContentType::Typst => render_typst(&self.body, &self.source),
+            _ => Ok(self.body.clone()),
         }?;
         let frontmatter_context = self.frontmatter.to_context();
 
@@ -235,13 +226,9 @@ impl Content {
         })
     }
 
-    fn _is_special_page(&self) -> bool {
-        self.out_path.as_os_str() == "404.html" || self.out_path.as_os_str() == "500.html"
-    }
-
     fn layout(&self) -> TemplatePath {
         match &self.frontmatter.layout {
-            Some(layout) => TemplatePath(None, layout.to_string()),
+            Some(layout) => TemplatePath(None, layout.clone()),
             None => TemplatePath(self.dir.clone(), "page".to_string()),
         }
     }

@@ -103,7 +103,7 @@ pub fn create_base_context(
     mode: BuildMode,
     config: &LuaStatisk,
     site: &Site,
-    pages: Value,
+    pages: &Value,
 ) -> Value {
     context! {
         mode => mode,
@@ -187,11 +187,11 @@ impl Templates {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::PathBuf, sync::atomic::Ordering};
+    use std::{path::Path, sync::atomic::Ordering};
 
     use minijinja::{Environment, context};
 
-    use crate::templating::{TrackedPages, is_page, is_template};
+    use super::{TrackedPages, is_page, is_partial, is_template};
 
     fn reads_pages(source: &str) -> bool {
         let (pages, used) = TrackedPages::wrap(&[]);
@@ -213,18 +213,20 @@ mod tests {
     }
 
     #[test]
-    fn test_is_page() {
-        let pages = vec!["index.html", "about.jinja", "404.html"];
-        for page in pages {
-            assert!(is_page(&PathBuf::from(page)));
-        }
-    }
-
-    #[test]
-    fn test_is_template() {
-        let pages = vec!["pages/[slug].html", "posts/[post].jinja"];
-        for page in pages {
-            assert!(is_template(&PathBuf::from(page)));
+    fn files_are_pages_partials_or_templates() {
+        for (path, page, partial, template) in [
+            ("index.html", true, false, false),
+            ("sitemap.xml", true, false, false),
+            ("_base.html", false, true, false),
+            ("pages/[page].html", false, false, true),
+        ] {
+            let path = Path::new(path);
+            assert_eq!(
+                (is_page(path), is_partial(path), is_template(path)),
+                (page, partial, template),
+                "{}",
+                path.display()
+            );
         }
     }
 }

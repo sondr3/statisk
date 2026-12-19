@@ -80,7 +80,7 @@ fn write_page(
         &config.config.out_dir.join(&page.out_path),
         match (mode, page.kind) {
             (BuildMode::Optimized, ContentType::HTML | ContentType::Typst) => {
-                minify::html(&rendered.output)?
+                minify::html(&rendered.output)
             }
             _ => rendered.output.into(),
         },
@@ -96,7 +96,7 @@ pub fn copy_public_files(out: &Path, files: &[PublicFile]) -> Result<()> {
 }
 
 pub fn write_assets(out: &Path, assets: &[Asset]) -> Result<()> {
-    for asset in assets.iter() {
+    for asset in assets {
         write_file(
             &out.join(asset.build_path.file_name().unwrap()),
             &asset.content,

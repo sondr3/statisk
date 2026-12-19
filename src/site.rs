@@ -247,7 +247,11 @@ fn collect_pages_where(
         let mut page = Content::from_path(&file, &paths.templates, ContentType::from_ext(&file)?)?;
         if let Some(out) = &output.out {
             if let Some(previous) = explicit_outs.insert(out, relative.to_path_buf()) {
-                bail!("both {previous:?} and {relative:?} would be written to '{out}'");
+                bail!(
+                    "both {} and {} would be written to '{out}'",
+                    previous.display(),
+                    relative.display()
+                );
             }
             page.set_out_path(out);
         }
@@ -275,16 +279,25 @@ mod tests {
     };
 
     use mlua::Lua;
+    use tempfile::TempDir;
 
     use super::{Render, Site, collect_pages};
     use crate::{
         build_mode::BuildMode,
+        content::Content,
         lua::{LuaStatisk, create_lua_context},
         render::{render_pages, render_site},
         templating::Templates,
         utils::{find_files, is_file},
         watcher::{Change, ChangeKind, ChangeSet},
     };
+
+    const OUTPUTS: &str = r#"
+        statisk.template("index.html"),
+        statisk.template("404.html"),
+        statisk.template("sitemap.xml"):watch("content/pages/*.typ"):watch("data/*.json")
+    "#;
+    const INDEX: &str = "templates/index.html";
 
     struct Loaded {
         _lua: Lua,
@@ -299,190 +312,8 @@ mod tests {
         }
     }
 
-    fn example_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("example")
-    }
-
-    fn example_config(outputs: &str) -> mlua::Result<Loaded> {
-        load_config(&example_dir(), outputs)
-    }
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Self {
-            let root = std::env::temp_dir().join(format!("statisk-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
-            for dir in ["templates", "content"] {
-                for file in find_files(&example_dir().join(dir), is_file) {
-                    let target = root.join(file.strip_prefix(example_dir()).unwrap());
-                    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-                    std::fs::copy(&file, &target).unwrap();
-                }
-            }
-            Scratch(root.canonicalize().unwrap())
-        }
-
-        fn edit(&self, path: &str, from: &str, to: &str) {
-            let file = self.0.join(path);
-            let content = std::fs::read_to_string(&file).unwrap();
-            assert!(content.contains(from));
-            std::fs::write(file, content.replace(from, to)).unwrap();
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn rebuild_after(name: &str, change: impl Fn(&Scratch)) -> Render {
-        let scratch = Scratch::new(name);
-        let config = load_config(&scratch.0, OUTPUTS).unwrap();
-        let site = Site::build(&config, BuildMode::Normal).unwrap();
-        change(&scratch);
-        let changeset = changes(&[("templates/index.html", ChangeKind::Template)]);
-        site.rebuild(&config, BuildMode::Normal, &changeset)
-            .unwrap()
-            .1
-    }
-
-    #[test]
-    fn body_only_edit_stays_partial() {
-        let render = rebuild_after("body", |s| {
-            s.edit("templates/index.html", "Hello World!", "Hello there!")
-        });
-        match render {
-            Render::Pages { out_paths, stale } => {
-                assert_eq!(out_paths, vec![PathBuf::from("index.html")]);
-                assert!(stale.is_empty());
-            }
-            Render::Everything => panic!("expected a partial render"),
-        }
-    }
-
-    #[test]
-    fn frontmatter_edit_before_any_render_renders_everything() {
-        let render = rebuild_after("frontmatter", |s| {
-            s.edit(
-                "templates/index.html",
-                r#"title = "Home""#,
-                r#"title = "Start""#,
-            )
-        });
-        assert!(matches!(render, Render::Everything));
-    }
-
-    #[test]
-    fn removed_page_before_any_render_renders_everything() {
-        let render = rebuild_after("removed", |s| {
-            std::fs::remove_file(s.0.join("templates/index.html")).unwrap()
-        });
-        assert!(matches!(render, Render::Everything));
-    }
-
-    fn rendered_rebuild_after(name: &str, change: impl Fn(&Scratch)) -> (Vec<PathBuf>, Site) {
-        let scratch = Scratch::new(name);
-        let config = load_config(&scratch.0, OUTPUTS).unwrap();
-        let templates = Templates::new(&config.config.templates).unwrap();
-        let mut site = Site::build(&config, BuildMode::Normal).unwrap();
-        render_site(&config, &templates, BuildMode::Normal, &mut site).unwrap();
-
-        change(&scratch);
-        let changeset = changes(&[("templates/index.html", ChangeKind::Template)]);
-        let (mut next, render) = site
-            .rebuild(&config, BuildMode::Normal, &changeset)
-            .unwrap();
-        let Render::Pages {
-            mut out_paths,
-            stale,
-        } = render
-        else {
-            panic!("expected a partial render");
-        };
-        render_pages(
-            &config,
-            &templates,
-            BuildMode::Normal,
-            &mut next,
-            &out_paths,
-            &stale,
-        )
-        .unwrap();
-        out_paths.sort();
-        (out_paths, next)
-    }
-
-    #[test]
-    fn rendering_records_which_pages_read_pages() {
-        let (_, site) = rendered_rebuild_after("records", |_| {});
-        let uses_pages = site.uses_pages.unwrap();
-        assert_eq!(uses_pages.len(), 1);
-        assert!(uses_pages.contains(Path::new("sitemap.xml")));
-    }
-
-    #[test]
-    fn summary_change_renders_only_pages_reading_pages() {
-        let (out_paths, _) = rendered_rebuild_after("summary", |s| {
-            s.edit(
-                "templates/index.html",
-                r#"title = "Home""#,
-                r#"title = "Start""#,
-            )
-        });
-        assert_eq!(
-            out_paths,
-            vec![PathBuf::from("index.html"), PathBuf::from("sitemap.xml")]
-        );
-    }
-
-    #[test]
-    fn a_page_that_starts_reading_pages_is_tracked() {
-        let (out_paths, site) = rendered_rebuild_after("starts", |s| {
-            s.edit(
-                "templates/index.html",
-                "Hello World!",
-                "{{ pages | length }} pages",
-            )
-        });
-        assert_eq!(out_paths, vec![PathBuf::from("index.html")]);
-        assert!(site.uses_pages.unwrap().contains(Path::new("index.html")));
-    }
-
-    #[test]
-    fn ignored_sources_are_not_built() {
-        let scratch = Scratch::new("ignored");
-        std::fs::write(
-            scratch.0.join(".statiskignore"),
-            "content/pages/other.typ\ntemplates/404.html\n",
-        )
-        .unwrap();
-        let config = load_config(&scratch.0, OUTPUTS).unwrap();
-        let site = Site::build(&config, BuildMode::Normal).unwrap();
-        let paths: Vec<_> = site.pages.iter().map(|p| p.out_path.clone()).collect();
-        assert_eq!(
-            paths,
-            vec![
-                PathBuf::from("about/index.html"),
-                PathBuf::from("index.html"),
-                PathBuf::from("sitemap.xml"),
-            ]
-        );
-    }
-
-    #[test]
-    fn pages_are_sorted_by_output_path() {
-        let config = example_config(OUTPUTS).unwrap();
-        let site = Site::build(&config, BuildMode::Normal).unwrap();
-        let paths: Vec<_> = site.pages.iter().map(|p| p.out_path.clone()).collect();
-        let mut sorted = paths.clone();
-        sorted.sort();
-        assert_eq!(paths, sorted);
-    }
-
-    fn load_config(root: &Path, outputs: &str) -> mlua::Result<Loaded> {
-        let lua = create_lua_context(root)?;
+    fn load_config(root: &Path, outputs: &str) -> Loaded {
+        let lua = create_lua_context(root).unwrap();
         let statisk = lua
             .load(format!(
                 r#"
@@ -492,135 +323,126 @@ mod tests {
                 outputs = {{ {outputs} }},
             }}"#
             ))
-            .eval()?;
-        Ok(Loaded { _lua: lua, statisk })
+            .eval()
+            .unwrap();
+        Loaded { _lua: lua, statisk }
     }
 
-    fn out_paths(outputs: &str) -> Vec<PathBuf> {
-        let config = example_config(outputs).unwrap();
-        let mut paths: Vec<_> = collect_pages(&config)
-            .unwrap()
-            .into_iter()
-            .map(|p| p.out_path)
-            .collect();
-        paths.sort();
-        paths
+    fn example_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("example")
     }
 
-    #[test]
-    fn no_template_outputs_means_no_pages() {
-        assert!(out_paths(r#"statisk.copy("public/**")"#).is_empty());
+    fn example(outputs: &str) -> Loaded {
+        load_config(&example_dir(), outputs)
     }
 
-    #[test]
-    fn only_selected_templates_become_pages() {
-        assert_eq!(
-            out_paths(r#"statisk.template("index.html"), statisk.template("sitemap.xml")"#),
-            vec![PathBuf::from("index.html"), PathBuf::from("sitemap.xml")]
-        );
+    struct Scratch {
+        _dir: TempDir,
+        root: PathBuf,
     }
 
-    #[test]
-    fn globs_never_select_partials_or_layouts() {
-        assert_eq!(
-            out_paths(r#"statisk.template("**")"#),
-            vec![
-                PathBuf::from("404.html"),
-                PathBuf::from("index.html"),
-                PathBuf::from("sitemap.xml")
-            ]
-        );
+    impl Scratch {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            for sources in ["templates", "content"] {
+                for file in find_files(&example_dir().join(sources), is_file) {
+                    let target = root.join(file.strip_prefix(example_dir()).unwrap());
+                    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+                    std::fs::copy(&file, &target).unwrap();
+                }
+            }
+            Scratch { _dir: dir, root }
+        }
+
+        fn edit(&self, path: &str, from: &str, to: &str) {
+            let file = self.root.join(path);
+            let content = std::fs::read_to_string(&file).unwrap();
+            assert!(content.contains(from));
+            std::fs::write(file, content.replace(from, to)).unwrap();
+        }
+
+        fn retitle(&self) {
+            self.edit(INDEX, r#"title = "Home""#, r#"title = "Start""#);
+        }
     }
 
-    #[test]
-    fn out_overrides_the_output_path() {
-        let config =
-            example_config(r#"statisk.template("sitemap.xml"):out("meta/map.xml")"#).unwrap();
-        let pages = collect_pages(&config).unwrap();
-        assert_eq!(pages.len(), 1);
-        assert_eq!(pages[0].out_path, PathBuf::from("meta/map.xml"));
-        assert_eq!(pages[0].url, "meta/map.xml");
+    fn paths(paths: &[&str]) -> Vec<PathBuf> {
+        paths.iter().map(PathBuf::from).collect()
     }
 
-    #[test]
-    fn out_shared_by_several_templates_is_an_error() {
-        let config = example_config(r#"statisk.template("*.html"):out("x.html")"#).unwrap();
-        assert!(collect_pages(&config).is_err());
+    fn out_paths(pages: &[Content]) -> Vec<PathBuf> {
+        pages.iter().map(|p| p.out_path.clone()).collect()
     }
 
-    fn changes(changes: &[(&str, ChangeKind)]) -> ChangeSet {
-        ChangeSet(
-            changes
-                .iter()
-                .map(|(path, kind)| Change {
-                    path: PathBuf::from(path),
-                    kind: *kind,
-                })
-                .collect(),
-        )
+    fn change(path: &str, kind: ChangeKind) -> ChangeSet {
+        let path = PathBuf::from(path);
+        ChangeSet(std::iter::once(Change { path, kind }).collect())
     }
 
-    const OUTPUTS: &str = r#"
-        statisk.template("index.html"),
-        statisk.template("404.html"),
-        statisk.template("sitemap.xml"):watch("content/pages/*.typ"):watch("data/*.json")
-    "#;
-
-    fn rebuild(changeset: &ChangeSet) -> (usize, Render) {
-        let config = example_config(OUTPUTS).unwrap();
-        let site = Site::build(&config, BuildMode::Normal).unwrap();
-        let (next, render) = site.rebuild(&config, BuildMode::Normal, changeset).unwrap();
-        assert_eq!(next.pages.len(), site.pages.len());
-        (next.pages.len(), render)
-    }
-
-    fn rendered(changeset: &ChangeSet) -> Vec<PathBuf> {
-        match rebuild(changeset).1 {
+    fn rendered(render: Render) -> Option<Vec<PathBuf>> {
+        match render {
+            Render::Everything => None,
             Render::Pages {
                 mut out_paths,
                 stale,
             } => {
-                assert!(stale.is_empty());
+                assert_eq!(stale, paths(&[]));
                 out_paths.sort();
-                out_paths
+                Some(out_paths)
             }
-            Render::Everything => panic!("expected a partial render"),
         }
     }
 
-    #[test]
-    fn page_template_change_renders_only_its_output() {
-        let changeset = changes(&[("templates/index.html", ChangeKind::Template)]);
-        assert_eq!(rendered(&changeset), vec![PathBuf::from("index.html")]);
+    fn rebuild(path: &str, kind: ChangeKind) -> Option<Vec<PathBuf>> {
+        let config = example(OUTPUTS);
+        let site = Site::build(&config, BuildMode::Normal).unwrap();
+        let (next, render) = site
+            .rebuild(&config, BuildMode::Normal, &change(path, kind))
+            .unwrap();
+        assert_eq!(next.pages.len(), site.pages.len());
+        rendered(render)
     }
 
-    #[test]
-    fn watched_path_renders_the_watching_output() {
-        let changeset = changes(&[("data/posts.json", ChangeKind::Watched)]);
-        assert_eq!(rendered(&changeset), vec![PathBuf::from("sitemap.xml")]);
-    }
-
-    #[test]
-    fn unmatched_change_renders_nothing() {
-        let changeset = changes(&[("other/file.txt", ChangeKind::Watched)]);
-        assert!(rendered(&changeset).is_empty());
-    }
-
-    #[test]
-    fn hardcoded_pipelines_render_everything() {
-        for (path, kind) in [
-            ("content/pages/about.typ", ChangeKind::Content),
-            ("templates/_base.html", ChangeKind::Layout),
-            ("css/styles.css", ChangeKind::CSS),
-            ("public/robots.txt", ChangeKind::Public),
-        ] {
-            let (_, render) = rebuild(&changes(&[(path, kind)]));
-            assert!(matches!(render, Render::Everything), "{path}");
+    fn rebuild_after(
+        render_first: bool,
+        edit: impl Fn(&Scratch),
+    ) -> (Option<Vec<PathBuf>>, Vec<PathBuf>) {
+        let scratch = Scratch::new();
+        let config = load_config(&scratch.root, OUTPUTS);
+        let templates = Templates::new(&config.config.templates).unwrap();
+        let mut site = Site::build(&config, BuildMode::Normal).unwrap();
+        if render_first {
+            render_site(&config, &templates, BuildMode::Normal, &mut site).unwrap();
         }
+
+        edit(&scratch);
+        let (mut next, render) = site
+            .rebuild(
+                &config,
+                BuildMode::Normal,
+                &change(INDEX, ChangeKind::Template),
+            )
+            .unwrap();
+        if let Render::Pages { out_paths, stale } = &render {
+            render_pages(
+                &config,
+                &templates,
+                BuildMode::Normal,
+                &mut next,
+                out_paths,
+                stale,
+            )
+            .unwrap();
+        }
+
+        let mut uses_pages: Vec<_> = next.uses_pages.unwrap_or_default().into_iter().collect();
+        uses_pages.sort();
+        (rendered(render), uses_pages)
     }
 
     fn render(outputs: &str, out_path: &str) -> anyhow::Result<String> {
-        let config = example_config(outputs).unwrap();
+        let config = example(outputs);
         let templates = Templates::new(&config.config.templates).unwrap();
         let site = Site::build(&config, BuildMode::Normal).unwrap();
         let page = site
@@ -633,18 +455,118 @@ mod tests {
     }
 
     #[test]
-    fn templates_see_every_page_without_a_filter() {
-        let sitemap = render(
-            r#"statisk.template("index.html"), statisk.template("sitemap.xml")"#,
-            "sitemap.xml",
+    fn outputs_select_which_templates_become_pages() {
+        for (outputs, expected) in [
+            (r#"statisk.copy("public/**")"#, paths(&[])),
+            (
+                r#"statisk.template("index.html"), statisk.template("sitemap.xml")"#,
+                paths(&["index.html", "sitemap.xml"]),
+            ),
+            (
+                r#"statisk.template("**")"#,
+                paths(&["404.html", "index.html", "sitemap.xml"]),
+            ),
+        ] {
+            let mut pages = out_paths(&collect_pages(&example(outputs)).unwrap());
+            pages.sort();
+            assert_eq!(pages, expected, "{outputs}");
+        }
+    }
+
+    #[test]
+    fn out_overrides_the_output_path() {
+        let config = example(r#"statisk.template("sitemap.xml"):out("meta/map.xml")"#);
+        let pages = collect_pages(&config).unwrap();
+        assert_eq!(out_paths(&pages), paths(&["meta/map.xml"]));
+        assert_eq!(pages[0].url, "meta/map.xml");
+    }
+
+    #[test]
+    fn out_shared_by_several_templates_is_an_error() {
+        let config = example(r#"statisk.template("*.html"):out("x.html")"#);
+        let error = collect_pages(&config).unwrap_err().to_string();
+        assert!(error.ends_with("would be written to 'x.html'"), "{error}");
+    }
+
+    #[test]
+    fn pages_are_sorted_and_skip_ignored_sources() {
+        let scratch = Scratch::new();
+        std::fs::write(
+            scratch.root.join(".statiskignore"),
+            "content/pages/other.typ\ntemplates/404.html\n",
         )
         .unwrap();
-        assert_eq!(sitemap.matches("<url>").count(), 4);
+        let site = Site::build(&load_config(&scratch.root, OUTPUTS), BuildMode::Normal).unwrap();
+        assert_eq!(
+            out_paths(&site.pages),
+            paths(&["about/index.html", "index.html", "sitemap.xml"])
+        );
+    }
+
+    #[test]
+    fn changes_render_only_the_outputs_they_match() {
+        for (path, kind, expected) in [
+            (INDEX, ChangeKind::Template, Some(paths(&["index.html"]))),
+            (
+                "data/posts.json",
+                ChangeKind::Watched,
+                Some(paths(&["sitemap.xml"])),
+            ),
+            ("other/file.txt", ChangeKind::Watched, Some(paths(&[]))),
+            ("content/pages/about.typ", ChangeKind::Content, None),
+            ("templates/_base.html", ChangeKind::Layout, None),
+            ("css/styles.css", ChangeKind::CSS, None),
+            ("public/robots.txt", ChangeKind::Public, None),
+        ] {
+            assert_eq!(rebuild(path, kind), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn body_only_edit_stays_partial() {
+        let (rendered, _) = rebuild_after(false, |s| s.edit(INDEX, "Hello World!", "Hello there!"));
+        assert_eq!(rendered, Some(paths(&["index.html"])));
+    }
+
+    #[test]
+    fn summary_change_before_any_render_renders_everything() {
+        let (rendered, _) = rebuild_after(false, Scratch::retitle);
+        assert_eq!(rendered, None);
+
+        let (rendered, _) = rebuild_after(false, |s| {
+            std::fs::remove_file(s.root.join(INDEX)).unwrap();
+        });
+        assert_eq!(rendered, None);
+    }
+
+    #[test]
+    fn summary_change_after_a_render_renders_only_pages_reading_pages() {
+        let (rendered, _) = rebuild_after(true, Scratch::retitle);
+        assert_eq!(rendered, Some(paths(&["index.html", "sitemap.xml"])));
+    }
+
+    #[test]
+    fn rendering_tracks_which_pages_read_pages() {
+        let (_, uses_pages) = rebuild_after(true, |_| {});
+        assert_eq!(uses_pages, paths(&["sitemap.xml"]));
+
+        let (rendered, uses_pages) = rebuild_after(true, |s| {
+            s.edit(INDEX, "Hello World!", "{{ pages | length }} pages");
+        });
+        assert_eq!(rendered, Some(paths(&["index.html"])));
+        assert_eq!(uses_pages, paths(&["index.html", "sitemap.xml"]));
     }
 
     #[test]
     fn filter_selects_the_pages_a_template_sees() {
-        let sitemap = render(
+        let unfiltered = render(
+            r#"statisk.template("index.html"), statisk.template("sitemap.xml")"#,
+            "sitemap.xml",
+        )
+        .unwrap();
+        assert_eq!(unfiltered.matches("<url>").count(), 4);
+
+        let filtered = render(
             r#"
             statisk.template("index.html"),
             statisk.template("sitemap.xml"):filter(function(page)
@@ -653,9 +575,9 @@ mod tests {
             "sitemap.xml",
         )
         .unwrap();
-        assert_eq!(sitemap.matches("<url>").count(), 2);
-        assert!(sitemap.contains("https://www.example.org/about/"));
-        assert!(sitemap.contains("https://www.example.org/other/"));
+        assert_eq!(filtered.matches("<url>").count(), 2);
+        assert!(filtered.contains("https://www.example.org/about/"));
+        assert!(filtered.contains("https://www.example.org/other/"));
     }
 
     #[test]
@@ -665,11 +587,5 @@ mod tests {
             "sitemap.xml",
         );
         assert!(format!("{:?}", result.unwrap_err()).contains("boom"));
-    }
-
-    #[test]
-    fn out_must_stay_inside_the_output_directory() {
-        assert!(example_config(r#"statisk.template("index.html"):out("../x.html")"#).is_err());
-        assert!(example_config(r#"statisk.template("index.html"):out("/tmp/x.html")"#).is_err());
     }
 }

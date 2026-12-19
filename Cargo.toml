@@ -52,6 +52,7 @@ zstd = "0.13.3"
 
 [dev-dependencies]
 insta = { version = "1.48.0", features = ["toml"] }
+tempfile = "3.27.0"
 
 [build-dependencies]
 clap = { version = "4.6.2", features = ["derive"] }
