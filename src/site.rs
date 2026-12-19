@@ -7,9 +7,9 @@ use crate::{
     asset::{Asset, PublicFile, is_buildable_css_file, is_js},
     build_mode::BuildMode,
     content::{Content, ContentType, PageSummary},
+    ignorer::StatiskIgnore,
     lua::{LuaConfig, LuaStatisk, OutputId},
     templating::{is_page, is_partial},
-    utils::{find_files, is_file},
     watcher::{ChangeKind, ChangeSet},
 };
 
@@ -193,20 +193,28 @@ fn collect_all_pages(config: &LuaStatisk) -> Result<Vec<Content>> {
     Ok(pages)
 }
 
+fn source_files(directory: &Path) -> impl Iterator<Item = PathBuf> {
+    StatiskIgnore::walker(directory)
+        .map(move |f| directory.join(f))
+        .filter(|f| f.is_file())
+}
+
 fn collect_css(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
-    find_files(&paths.css, is_buildable_css_file)
+    source_files(&paths.css)
+        .filter(|f| is_buildable_css_file(f))
         .map(|f| Asset::build_css(&f, mode))
         .collect()
 }
 
 fn collect_js(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
-    find_files(&paths.js, is_js)
+    source_files(&paths.js)
+        .filter(|f| is_js(f))
         .map(|f| Asset::build_js(&f, mode))
         .collect()
 }
 
 pub fn collect_content(paths: &LuaConfig) -> Result<Vec<Content>> {
-    find_files(&paths.content, is_file)
+    source_files(&paths.content)
         .filter(|f| !is_partial(f))
         .map(|f| Content::from_path(&f, &paths.content, ContentType::from_ext(&f)?))
         .collect()
@@ -224,7 +232,7 @@ fn collect_pages_where(
     let mut pages = Vec::new();
     let mut explicit_outs: HashMap<&str, PathBuf> = HashMap::default();
 
-    for file in find_files(&paths.templates, is_file).filter(|f| is_page(f)) {
+    for file in source_files(&paths.templates).filter(|f| is_page(f)) {
         let Ok(relative) = file.strip_prefix(&paths.root) else {
             continue;
         };
@@ -251,7 +259,7 @@ fn collect_pages_where(
 }
 
 fn collect_public_files(paths: &LuaConfig) -> Vec<PublicFile> {
-    find_files(&paths.public, is_file)
+    source_files(&paths.public)
         .map(|f| PublicFile {
             path: f,
             prefix: paths.public.display().to_string(),
@@ -440,6 +448,27 @@ mod tests {
         });
         assert_eq!(out_paths, vec![PathBuf::from("index.html")]);
         assert!(site.uses_pages.unwrap().contains(Path::new("index.html")));
+    }
+
+    #[test]
+    fn ignored_sources_are_not_built() {
+        let scratch = Scratch::new("ignored");
+        std::fs::write(
+            scratch.0.join(".statiskignore"),
+            "content/pages/other.typ\ntemplates/404.html\n",
+        )
+        .unwrap();
+        let config = load_config(&scratch.0, OUTPUTS).unwrap();
+        let site = Site::build(&config, BuildMode::Normal).unwrap();
+        let paths: Vec<_> = site.pages.iter().map(|p| p.out_path.clone()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("about/index.html"),
+                PathBuf::from("index.html"),
+                PathBuf::from("sitemap.xml"),
+            ]
+        );
     }
 
     #[test]

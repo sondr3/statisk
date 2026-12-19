@@ -11,6 +11,7 @@ use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, ne
 use tokio::sync::{mpsc, mpsc::Receiver};
 
 use crate::{
+    ignorer::StatiskIgnore,
     lua::{LuaConfig, LuaStatisk},
     templating::is_page,
     utils::find_files,
@@ -74,12 +75,21 @@ fn hardcoded_kind(config: &LuaConfig, path: &Path) -> Option<ChangeKind> {
     }
 }
 
-pub fn classify(config: &LuaConfig, watched: &[GlobSet], path: &Path) -> Option<Change> {
+pub fn classify(
+    config: &LuaConfig,
+    ignore: &StatiskIgnore,
+    watched: &[GlobSet],
+    path: &Path,
+) -> Option<Change> {
     if path.starts_with(&config.out_dir) {
         return None;
     }
 
     let relative = path.strip_prefix(&config.root).ok()?;
+    if ignore.is_ignored(path) {
+        return None;
+    }
+
     let kind = hardcoded_kind(config, path).or_else(|| {
         watched
             .iter()
@@ -129,6 +139,7 @@ pub fn watcher(
     let root = config.config.root.clone();
     let paths = config.config.clone();
     let watched: Vec<GlobSet> = config.outputs.iter().map(|o| o.globs.clone()).collect();
+    let ignore = StatiskIgnore::new(&root)?;
     let mut fingerprints = Fingerprints::default();
     fingerprints.seed(&paths);
     let (tx, rx) = mpsc::channel(16);
@@ -147,7 +158,7 @@ pub fn watcher(
                     }
 
                     for path in &event.paths {
-                        if let Some(change) = classify(&paths, &watched, path)
+                        if let Some(change) = classify(&paths, &ignore, &watched, path)
                             && fingerprints.changed(path)
                         {
                             changes.insert(change);
@@ -171,7 +182,7 @@ mod tests {
     use globset::{Glob, GlobSet, GlobSetBuilder};
 
     use super::{ChangeKind, Fingerprints, classify};
-    use crate::lua::LuaConfig;
+    use crate::{ignorer::StatiskIgnore, lua::LuaConfig};
 
     fn config() -> LuaConfig {
         let root = Path::new("/site");
@@ -195,7 +206,8 @@ mod tests {
     }
 
     fn kind(watched: &[GlobSet], path: &str) -> Option<ChangeKind> {
-        classify(&config(), watched, Path::new(path)).map(|c| c.kind)
+        let ignore = StatiskIgnore::new(Path::new("/site")).unwrap();
+        classify(&config(), &ignore, watched, Path::new(path)).map(|c| c.kind)
     }
 
     #[test]
@@ -297,8 +309,37 @@ mod tests {
     }
 
     #[test]
+    fn ignored_paths_are_not_reloadable() {
+        let root = std::env::temp_dir().join(format!("statisk-{}-ignore", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(".gitignore"), "*.draft.typ\n").unwrap();
+        std::fs::write(root.join(".statiskignore"), "!keep.draft.typ\nprivate/\n").unwrap();
+
+        let config = LuaConfig {
+            root: root.clone(),
+            out_dir: root.join("_dist"),
+            templates: root.join("templates"),
+            public: root.join("public"),
+            css: root.join("css"),
+            js: root.join("js"),
+            content: root.join("content"),
+        };
+        let ignore = StatiskIgnore::new(&root).unwrap();
+        let kind = |path: &str| classify(&config, &ignore, &[], &root.join(path)).map(|c| c.kind);
+
+        assert_eq!(kind("content/post.typ"), Some(ChangeKind::Content));
+        assert_eq!(kind("content/post.draft.typ"), None);
+        assert_eq!(kind("content/keep.draft.typ"), Some(ChangeKind::Content));
+        assert_eq!(kind("public/private/notes.txt"), None);
+        assert_eq!(kind("public/robots.txt"), Some(ChangeKind::Public));
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn paths_are_root_relative() {
-        let change = classify(&config(), &[], Path::new("/site/css/styles.css")).unwrap();
+        let ignore = StatiskIgnore::new(Path::new("/site")).unwrap();
+        let change = classify(&config(), &ignore, &[], Path::new("/site/css/styles.css")).unwrap();
         assert_eq!(change.path, PathBuf::from("css/styles.css"));
     }
 }

@@ -16,14 +16,14 @@ pub struct StatiskIgnore {
 impl StatiskIgnore {
     pub fn new(root: &Path) -> Result<Self> {
         let mut ignore_builder = GitignoreBuilder::new(root);
-        if root.join(".statiskignore").exists() {
-            ignore_builder.add(root.join(".statiskignore"));
+        if gitconfig_excludes_path().is_some_and(|p| p.exists()) {
+            ignore_builder.add(gitconfig_excludes_path().unwrap());
         }
         if root.join(".gitignore").exists() {
             ignore_builder.add(root.join(".gitignore"));
         }
-        if gitconfig_excludes_path().is_some_and(|p| p.exists()) {
-            ignore_builder.add(gitconfig_excludes_path().unwrap());
+        if root.join(".statiskignore").exists() {
+            ignore_builder.add(root.join(".statiskignore"));
         }
 
         let ignore = ignore_builder.build()?;

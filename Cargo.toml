@@ -2,7 +2,6 @@
 authors = ["Sondre Aasemoen <sondre@eons.io>"]
 description = "A simple and opinionated static site generator"
 documentation = "https://github.com/sondr3/statisk"
-homepage = "https://github.com/sondr3/statisk"
 license = "GPL-3.0-or-later"
 readme = "README.md"
 repository = "https://github.com/sondr3/statisk"
