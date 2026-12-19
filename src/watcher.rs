@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, mpsc::Receiver};
 use crate::{
     lua::{LuaConfig, LuaStatisk},
     templating::is_page,
+    utils::find_files,
 };
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -102,6 +103,21 @@ impl Fingerprints {
             .and_then(|m| Some((m.modified().ok()?, m.len())));
         self.0.insert(path.to_path_buf(), current) != Some(current)
     }
+
+    fn seed(&mut self, config: &LuaConfig) {
+        let directories = [
+            &config.content,
+            &config.templates,
+            &config.css,
+            &config.js,
+            &config.public,
+        ];
+        for directory in directories {
+            for path in find_files(directory, |_| true) {
+                self.changed(&path);
+            }
+        }
+    }
 }
 
 pub fn watcher(
@@ -114,6 +130,7 @@ pub fn watcher(
     let paths = config.config.clone();
     let watched: Vec<GlobSet> = config.outputs.iter().map(|o| o.globs.clone()).collect();
     let mut fingerprints = Fingerprints::default();
+    fingerprints.seed(&paths);
     let (tx, rx) = mpsc::channel(16);
     let mut debouncer = new_debouncer(
         Duration::from_millis(250),
@@ -249,6 +266,34 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         assert!(fingerprints.changed(&file));
         assert!(!fingerprints.changed(&file));
+    }
+
+    #[test]
+    fn seeded_files_only_count_once_they_change() {
+        let root = std::env::temp_dir().join(format!("statisk-{}-seed", std::process::id()));
+        let public = root.join("public");
+        std::fs::create_dir_all(&public).unwrap();
+        let file = public.join("robots.txt");
+        std::fs::write(&file, "one").unwrap();
+
+        let config = LuaConfig {
+            root: root.clone(),
+            out_dir: root.join("_dist"),
+            templates: root.join("templates"),
+            public: public.clone(),
+            css: root.join("css"),
+            js: root.join("js"),
+            content: root.join("content"),
+        };
+        let mut fingerprints = Fingerprints::default();
+        fingerprints.seed(&config);
+
+        assert!(!fingerprints.changed(&file));
+        assert!(!fingerprints.changed(&public));
+        std::fs::write(&file, "longer").unwrap();
+        assert!(fingerprints.changed(&file));
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
