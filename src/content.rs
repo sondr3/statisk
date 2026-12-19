@@ -1,8 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
+use jiff::civil::Date;
 use minijinja::{context, value::Value};
+use mlua::{IntoLua, Lua, LuaSerdeExt, serde::SerializeOptions};
 use serde::Serialize;
+use url::Url;
 
 use crate::{
     BuildMode,
@@ -49,7 +52,66 @@ pub struct Content {
     pub output: Option<OutputId>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct PageSummary {
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub description: Option<String>,
+    pub slug: Option<String>,
+    pub last_modified: Option<Date>,
+    pub created: Option<Date>,
+    pub url: String,
+    pub canonical_url: Url,
+    pub out_path: String,
+    pub dir: Option<String>,
+    pub kind: ContentType,
+}
+
+impl IntoLua for &PageSummary {
+    fn into_lua(self, lua: &Lua) -> mlua::Result<mlua::Value> {
+        let options = SerializeOptions::new()
+            .serialize_none_to_null(false)
+            .serialize_unit_to_null(false);
+        lua.to_value_with(self, options)
+    }
+}
+
 impl Content {
+    pub fn summary(&self, config: &LuaStatisk) -> Result<PageSummary> {
+        Ok(PageSummary {
+            title: self.frontmatter.title.clone(),
+            subtitle: self.frontmatter.subtitle.clone(),
+            description: self.frontmatter.description.clone(),
+            slug: self.frontmatter.slug.clone(),
+            last_modified: self.frontmatter.last_modified,
+            created: self.frontmatter.created,
+            url: self.url.clone(),
+            canonical_url: config.site.url.join(&self.url)?,
+            out_path: self.out_path.to_string_lossy().to_string(),
+            dir: self.dir.clone(),
+            kind: self.kind,
+        })
+    }
+
+    fn visible_pages(&self, site: &Site, config: &LuaStatisk) -> Result<Vec<PageSummary>> {
+        let output = self.output.map(|id| config.output(id));
+        let mut pages = Vec::new();
+        for page in &site.pages {
+            let summary = page.summary(config)?;
+            let included = match output {
+                Some(output) => output
+                    .includes(&summary)
+                    .map_err(|err| anyhow!("filter failed for {:?}: {err}", self.source))?,
+                None => true,
+            };
+            if included {
+                pages.push(summary);
+            }
+        }
+
+        Ok(pages)
+    }
+
     pub fn from_path(path: &Path, root: &Path, kind: ContentType) -> Result<Self> {
         let file = std::fs::read_to_string(path)?;
         let stem = path.file_stem().unwrap().to_string_lossy();
@@ -168,7 +230,8 @@ impl Content {
         site: &Site,
         config: &LuaStatisk,
     ) -> Result<String> {
-        let base_context = create_base_context(mode, config, site);
+        let pages = self.visible_pages(site, config)?;
+        let base_context = create_base_context(mode, config, site, &pages);
         let context = self.context(config)?;
         let context = context! { ..base_context, ..context };
         templates.render_template(&self.layout(), context)
@@ -181,7 +244,8 @@ impl Content {
         site: &Site,
         config: &LuaStatisk,
     ) -> Result<String> {
-        let base_context = create_base_context(mode, config, site);
+        let pages = self.visible_pages(site, config)?;
+        let base_context = create_base_context(mode, config, site, &pages);
         let context = self.context(config)?;
         let context = context! { ..base_context, ..context };
         let env = templates.environment.acquire_env()?;

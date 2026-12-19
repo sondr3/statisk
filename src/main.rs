@@ -132,30 +132,37 @@ async fn main() -> Result<()> {
             let root = config.config.out_dir.clone();
             let (_debouncer, mut rx) = watcher(&config)?;
 
-            let sender = tx.clone();
             let mut templates = templates;
-            tokio::spawn(async move {
-                while let Some(changeset) = rx.recv().await {
-                    if changeset.0.is_empty() {
-                        continue;
-                    }
-
-                    tracing::info!("Rebuilding...");
-                    match rebuild_and_render(&config, &mut templates, mode, &mut site, &changeset) {
-                        Ok(next) => {
-                            let _ = sender.send(Event::Reload);
-                            site = next;
-                        }
-                        Err(err) => {
-                            tracing::debug!("build error: {err:?}");
-                            tracing::error!("build failed, ignoring...")
-                        }
-                    }
-                }
-            });
 
             tracing::info!("serving site at http://localhost:3000/...");
-            server::create(&root, tx).await?;
+            let sender = tx.clone();
+            let mut server = tokio::spawn(async move { server::create(&root, sender).await });
+
+            loop {
+                let changeset = tokio::select! {
+                    res = &mut server => return res?,
+                    changeset = rx.recv() => match changeset {
+                        Some(changeset) => changeset,
+                        None => break,
+                    },
+                };
+
+                if changeset.0.is_empty() {
+                    continue;
+                }
+
+                tracing::info!("Rebuilding...");
+                match rebuild_and_render(&config, &mut templates, mode, &mut site, &changeset) {
+                    Ok(next) => {
+                        let _ = tx.send(Event::Reload);
+                        site = next;
+                    }
+                    Err(err) => {
+                        tracing::debug!("build error: {err:?}");
+                        tracing::error!("build failed, ignoring...")
+                    }
+                }
+            }
         }
         Some(Cmds::Build) => {
             let now = Instant::now();

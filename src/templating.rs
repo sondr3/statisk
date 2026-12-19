@@ -8,6 +8,7 @@ use minijinja_contrib::add_to_environment;
 
 use crate::{
     build_mode::BuildMode,
+    content::PageSummary,
     lua::LuaStatisk,
     site::Site,
     utils::{filename, find_files, is_file, unprefixed_parent},
@@ -55,12 +56,18 @@ pub struct Templates {
     pub templates: AHashMap<TemplatePath, Template>,
 }
 
-pub fn create_base_context(mode: BuildMode, config: &LuaStatisk, site: &Site) -> Value {
+pub fn create_base_context(
+    mode: BuildMode,
+    config: &LuaStatisk,
+    site: &Site,
+    pages: &[PageSummary],
+) -> Value {
     context! {
         mode => mode,
         is_dev => matches!(mode, BuildMode::Normal),
         assets => site.assets,
         config => config,
+        pages => pages,
     }
 }
 

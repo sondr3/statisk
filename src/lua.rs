@@ -124,6 +124,10 @@ impl LuaStatisk {
             .map(|(i, o)| (OutputId(i), o))
     }
 
+    pub fn output(&self, id: OutputId) -> &Output {
+        &self.outputs[id.0]
+    }
+
     pub fn template_output(&self, path: &Path) -> Option<(OutputId, &Output)> {
         self.template_outputs()
             .find(|(_, o)| o.source.is_match(path))
@@ -209,6 +213,15 @@ impl fmt::Debug for Output {
     }
 }
 
+impl Output {
+    pub fn includes(&self, page: impl IntoLua) -> LuaResult<bool> {
+        match &self.filter {
+            Some(filter) => filter.call(page),
+            None => Ok(true),
+        }
+    }
+}
+
 impl UserData for Output {}
 
 #[derive(Clone)]
@@ -253,7 +266,7 @@ impl OutputBuilder {
             source: source.compile_matcher(),
             globs: watcher.build().context("Failed to build glob set")?,
             out: self.out.clone(),
-            filter: None,
+            filter: self.filter.clone(),
         })
     }
 
@@ -301,6 +314,11 @@ impl UserData for OutputBuilder {
 
         methods.add_function("out", |_, (this, pattern): (AnyUserData, String)| {
             this.borrow_mut::<Self>()?.out = Some(pattern);
+            Ok(this)
+        });
+
+        methods.add_function("filter", |_, (this, filter): (AnyUserData, LuaFunction)| {
+            this.borrow_mut::<Self>()?.filter = Some(filter);
             Ok(this)
         });
     }

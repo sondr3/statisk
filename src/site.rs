@@ -229,27 +229,48 @@ fn collect_public_files(paths: &LuaConfig) -> Vec<PublicFile> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::{
+        ops::Deref,
+        path::{Path, PathBuf},
+    };
+
+    use mlua::Lua;
 
     use super::{Render, Site, collect_pages};
     use crate::{
         build_mode::BuildMode,
         lua::{LuaStatisk, create_lua_context},
+        templating::Templates,
         watcher::{Change, ChangeKind, ChangeSet},
     };
 
-    fn example_config(outputs: &str) -> mlua::Result<LuaStatisk> {
+    struct Loaded {
+        _lua: Lua,
+        statisk: LuaStatisk,
+    }
+
+    impl Deref for Loaded {
+        type Target = LuaStatisk;
+
+        fn deref(&self) -> &LuaStatisk {
+            &self.statisk
+        }
+    }
+
+    fn example_config(outputs: &str) -> mlua::Result<Loaded> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("example");
         let lua = create_lua_context(&root)?;
-        lua.load(format!(
-            r#"
+        let statisk = lua
+            .load(format!(
+                r#"
             local statisk = require("statisk")
             return {{
                 site = {{ url = "https://www.example.org", title = "Example" }},
                 outputs = {{ {outputs} }},
             }}"#
-        ))
-        .eval()
+            ))
+            .eval()?;
+        Ok(Loaded { _lua: lua, statisk })
     }
 
     fn out_paths(outputs: &str) -> Vec<PathBuf> {
@@ -373,6 +394,53 @@ mod tests {
             let (_, render) = rebuild(&changes(&[(path, kind)]));
             assert!(matches!(render, Render::Everything), "{path}");
         }
+    }
+
+    fn render(outputs: &str, out_path: &str) -> anyhow::Result<String> {
+        let config = example_config(outputs).unwrap();
+        let templates = Templates::new(&config.config.templates).unwrap();
+        let site = Site::build(&config, BuildMode::Normal).unwrap();
+        let page = site
+            .pages
+            .iter()
+            .find(|p| p.out_path == Path::new(out_path))
+            .unwrap();
+        page.render(BuildMode::Normal, &templates, &site, &config)
+    }
+
+    #[test]
+    fn templates_see_every_page_without_a_filter() {
+        let sitemap = render(
+            r#"statisk.template("index.html"), statisk.template("sitemap.xml")"#,
+            "sitemap.xml",
+        )
+        .unwrap();
+        assert_eq!(sitemap.matches("<url>").count(), 4);
+    }
+
+    #[test]
+    fn filter_selects_the_pages_a_template_sees() {
+        let sitemap = render(
+            r#"
+            statisk.template("index.html"),
+            statisk.template("sitemap.xml"):filter(function(page)
+                return page.dir == "pages" and page.slug == nil
+            end)"#,
+            "sitemap.xml",
+        )
+        .unwrap();
+        assert_eq!(sitemap.matches("<url>").count(), 2);
+        assert!(sitemap.contains("https://www.example.org/about/"));
+        assert!(sitemap.contains("https://www.example.org/other/"));
+    }
+
+    #[test]
+    fn filter_errors_fail_the_render() {
+        let result = render(
+            r#"statisk.template("sitemap.xml"):filter(function(page) error("boom") end)"#,
+            "sitemap.xml",
+        );
+        assert!(format!("{:?}", result.unwrap_err()).contains("boom"));
     }
 
     #[test]
