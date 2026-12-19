@@ -135,12 +135,7 @@ impl LuaStatisk {
 
     pub fn load(lua: &Lua, root: &Path) -> Result<Self> {
         let config = root.join("statisk.lua");
-        let mut config: LuaStatisk = lua
-            .load(config)
-            .eval()
-            .context("failed to load lua config")?;
-        config.config = config.config.resolve(root);
-        Ok(config)
+        lua.load(config).eval().context("failed to load lua config")
     }
 }
 
@@ -152,8 +147,9 @@ impl FromLua for LuaStatisk {
             let author: Option<LuaAuthor> = table.get("author")?;
             let config: LuaConfig = table.get("config").unwrap_or_default();
 
-            let outputs: Vec<OutputBuilder> = table.get("outputs")?;
+            let outputs: Option<Vec<OutputBuilder>> = table.get("outputs")?;
             let outputs = outputs
+                .unwrap_or_default()
                 .iter()
                 .map(|b| b.finalize(&config))
                 .collect::<LuaResult<Vec<_>>>()?;
@@ -240,14 +236,12 @@ impl OutputBuilder {
             OutputKind::Template => Some(config.templates.as_path()),
         };
 
-        let source = resolve_path(root, &self.source);
-        let source = Glob::new(&source).context("invalid glob")?;
+        let source = self.compile("source", &resolve_path(root, &self.source))?;
 
         let mut watcher = GlobSetBuilder::new();
         watcher.add(source.clone());
         for watch_glob in &self.globs {
-            // watch globs are always relative to the site root, not the kind's base dir
-            watcher.add(Glob::new(&resolve_path(None, watch_glob)).context("invalid glob")?);
+            watcher.add(self.compile("watch", &resolve_path(None, watch_glob))?);
         }
 
         if let Some(out) = &self.out {
@@ -267,6 +261,19 @@ impl OutputBuilder {
             globs: watcher.build().context("Failed to build glob set")?,
             out: self.out.clone(),
             filter: self.filter.clone(),
+        })
+    }
+
+    fn compile(&self, role: &str, glob: &str) -> Result<Glob> {
+        Glob::new(glob).with_context(|| {
+            let function = match self.kind {
+                OutputKind::Copy => "copy",
+                OutputKind::Template => "template",
+            };
+            format!(
+                "invalid {role} glob in statisk.{function}(\"{}\")",
+                self.source
+            )
         })
     }
 
@@ -346,4 +353,117 @@ pub fn create_lua_context(root: &Path) -> LuaResult<Lua> {
     loaded.set("statisk", statisk_table)?;
 
     Ok(lua)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{LuaStatisk, OutputKind, create_lua_context};
+
+    fn load(body: &str) -> mlua::Result<LuaStatisk> {
+        let lua = create_lua_context(Path::new("/site"))?;
+        lua.load(format!(
+            r#"
+            local statisk = require("statisk")
+            return {{
+                site = {{ url = "https://www.example.org", title = "Example" }},
+                {body}
+            }}"#
+        ))
+        .eval()
+    }
+
+    fn error(body: &str) -> String {
+        format!("{:#}", anyhow::Error::from(load(body).unwrap_err()))
+    }
+
+    #[test]
+    fn directories_default_and_resolve_against_the_root() {
+        let config = load(r#"config = { out_dir = "build" }"#).unwrap().config;
+        assert_eq!(config.root, Path::new("/site"));
+        assert_eq!(config.out_dir, Path::new("/site/build"));
+        assert_eq!(config.templates, Path::new("/site/templates/"));
+        assert_eq!(config.content, Path::new("/site/content/"));
+    }
+
+    #[test]
+    fn template_source_resolves_against_the_templates_directory() {
+        let config = load(r#"outputs = { statisk.template("./sitemap.xml") }"#).unwrap();
+        let output = &config.outputs[0];
+        assert!(matches!(output.kind, OutputKind::Template));
+        assert_eq!(output.source.glob().glob(), "templates/sitemap.xml");
+        assert!(output.globs.is_match("templates/sitemap.xml"));
+    }
+
+    #[test]
+    fn template_source_follows_a_custom_templates_directory() {
+        let config = load(
+            r#"config = { templates = "./views" }, outputs = { statisk.template("index.html") }"#,
+        )
+        .unwrap();
+        assert_eq!(config.outputs[0].source.glob().glob(), "views/index.html");
+    }
+
+    #[test]
+    fn watch_globs_resolve_against_the_root() {
+        let config = load(
+            r#"outputs = {
+                statisk.template("index.html"):watch("content/pages/*.typ"):watch("./data/*.json"),
+            }"#,
+        )
+        .unwrap();
+        let watch = &config.outputs[0].globs;
+        assert_eq!(watch.len(), 3);
+        assert!(watch.is_match("templates/index.html"));
+        assert!(watch.is_match("content/pages/about.typ"));
+        assert!(watch.is_match("data/posts.json"));
+        assert!(!watch.is_match("templates/content/pages/about.typ"));
+    }
+
+    #[test]
+    fn copy_source_resolves_against_the_root() {
+        let config = load(r#"outputs = { statisk.copy("./public/**"):out("static") }"#).unwrap();
+        let output = &config.outputs[0];
+        assert!(matches!(output.kind, OutputKind::Copy));
+        assert_eq!(output.source.glob().glob(), "public/**");
+        assert!(output.globs.is_match("public/robots.txt"));
+        assert_eq!(output.out.as_deref(), Some("static"));
+    }
+
+    #[test]
+    fn chained_and_unchained_builders_are_the_same_output() {
+        let config = load(
+            r#"outputs = (function()
+                local output = statisk.template("index.html")
+                output:watch("a/*")
+                output:watch("b/*")
+                return { output }
+            end)()"#,
+        )
+        .unwrap();
+        assert_eq!(config.outputs.len(), 1);
+        assert_eq!(config.outputs[0].globs.len(), 3);
+    }
+
+    #[test]
+    fn invalid_globs_name_the_output_and_the_glob() {
+        let message = error(r#"outputs = { statisk.template("index.html"):watch("data/[abc") }"#);
+        assert!(message.contains(r#"invalid watch glob in statisk.template("index.html")"#));
+        assert!(message.contains("data/[abc"));
+
+        let message = error(r#"outputs = { statisk.copy("public/{a") }"#);
+        assert!(message.contains(r#"invalid source glob in statisk.copy("public/{a")"#));
+    }
+
+    #[test]
+    fn outputs_are_optional() {
+        assert!(load("").unwrap().outputs.is_empty());
+    }
+
+    #[test]
+    fn outputs_must_be_builders() {
+        let message = error(r#"outputs = { "public/**" }"#);
+        assert!(message.contains("statisk.copy() or statisk.template()"));
+    }
 }
