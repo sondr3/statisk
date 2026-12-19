@@ -7,7 +7,7 @@ use serde::Serialize;
 use crate::{
     BuildMode,
     frontmatter::Frontmatter,
-    lua::LuaStatisk,
+    lua::{LuaStatisk, OutputId},
     site::Site,
     templating::{TemplatePath, Templates, create_base_context},
     typst::{render_typst, typst_frontmatter},
@@ -46,6 +46,7 @@ pub struct Content {
     pub frontmatter: Frontmatter,
     pub content: String,
     pub kind: ContentType,
+    pub output: Option<OutputId>,
 }
 
 impl Content {
@@ -90,6 +91,7 @@ impl Content {
             dir,
             content,
             frontmatter,
+            output: None,
         })
     }
 

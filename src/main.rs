@@ -31,8 +31,8 @@ use crate::{
     cli::{Cmds, Options, print_completion},
     events::Event,
     lua::{LuaStatisk, create_lua_context},
-    render::render_site,
-    site::Site,
+    render::{render_pages, render_site},
+    site::{Render, Site},
     templating::Templates,
     watcher::{ChangeKind, ChangeSet, watcher},
 };
@@ -44,12 +44,21 @@ fn rebuild_and_render(
     site: &mut Site,
     changeset: &ChangeSet,
 ) -> Result<Site> {
-    if changeset.0.iter().any(|c| c.kind == ChangeKind::Template) {
+    if changeset.has(ChangeKind::Template) || changeset.has(ChangeKind::Layout) {
         templates.reload(&config.config.templates)?;
     }
 
-    let next = site.rebuild(config, mode, changeset)?;
-    render_site(config, templates, mode, &next)?;
+    let (next, render) = site.rebuild(config, mode, changeset)?;
+    match render {
+        Render::Everything => {
+            tracing::debug!("rendering everything");
+            render_site(config, templates, mode, &next)?;
+        }
+        Render::Pages { out_paths, stale } => {
+            tracing::debug!("rendering {out_paths:?}, removing {stale:?}");
+            render_pages(config, templates, mode, &next, &out_paths, &stale)?;
+        }
+    }
     Ok(next)
 }
 
@@ -121,7 +130,7 @@ async fn main() -> Result<()> {
     match opts.cmd {
         None | Some(Cmds::Dev) => {
             let root = config.config.out_dir.clone();
-            let (_debouncer, mut rx) = watcher(&config.config)?;
+            let (_debouncer, mut rx) = watcher(&config)?;
 
             let sender = tx.clone();
             let mut templates = templates;

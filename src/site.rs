@@ -7,13 +7,21 @@ use crate::{
     asset::{Asset, PublicFile, is_buildable_css_file, is_js},
     build_mode::BuildMode,
     content::{Content, ContentType},
-    lua::{LuaConfig, LuaStatisk},
+    lua::{LuaConfig, LuaStatisk, OutputId},
     templating::{is_page, is_partial},
     utils::{find_files, is_file},
     watcher::{ChangeKind, ChangeSet},
 };
 
 pub const LIVERELOAD_JS: &str = include_str!("livereload.js");
+
+pub enum Render {
+    Everything,
+    Pages {
+        out_paths: Vec<PathBuf>,
+        stale: Vec<PathBuf>,
+    },
+}
 
 pub struct Site {
     pub assets: Vec<Asset>,
@@ -60,14 +68,21 @@ impl Site {
         config: &LuaStatisk,
         mode: BuildMode,
         changeset: &ChangeSet,
-    ) -> Result<Site> {
+    ) -> Result<(Site, Render)> {
         let paths = &config.config;
-        let unique_changes: HashSet<_> = changeset.0.iter().map(|c| c.kind).collect();
 
-        let assets_changed =
-            unique_changes.contains(&ChangeKind::JS) || unique_changes.contains(&ChangeKind::CSS);
-        let pages_changed = unique_changes.contains(&ChangeKind::Content)
-            || unique_changes.contains(&ChangeKind::Template);
+        let assets_changed = changeset.has(ChangeKind::JS) || changeset.has(ChangeKind::CSS);
+        let all_pages_changed =
+            changeset.has(ChangeKind::Content) || changeset.has(ChangeKind::Layout);
+        let public_changed = changeset.has(ChangeKind::Public);
+
+        if !assets_changed && !all_pages_changed && !public_changed {
+            return self.rebuild_outputs(config, changeset);
+        }
+
+        let pages_changed = all_pages_changed
+            || changeset.has(ChangeKind::Template)
+            || changeset.has(ChangeKind::Watched);
 
         let assets = if assets_changed {
             let mut assets = collect_css(paths, mode)?;
@@ -94,17 +109,55 @@ impl Site {
             self.pages.clone()
         };
 
-        let public_files = if unique_changes.contains(&ChangeKind::Public) {
+        let public_files = if public_changed {
             collect_public_files(paths)
         } else {
             self.public_files.clone()
         };
 
-        Ok(Self {
+        let site = Self {
             pages,
             assets,
             public_files,
-        })
+        };
+        Ok((site, Render::Everything))
+    }
+
+    fn rebuild_outputs(
+        &self,
+        config: &LuaStatisk,
+        changeset: &ChangeSet,
+    ) -> Result<(Site, Render)> {
+        let dirty: HashSet<OutputId> = config
+            .template_outputs()
+            .filter(|(_, o)| changeset.paths().any(|p| o.globs.is_match(p)))
+            .map(|(i, _)| i)
+            .collect();
+        let is_dirty = |page: &Content| page.output.is_some_and(|o| dirty.contains(&o));
+
+        let fresh = collect_pages_where(config, |output| dirty.contains(&output))?;
+        let out_paths: Vec<PathBuf> = fresh.iter().map(|p| p.out_path.clone()).collect();
+        let stale = self
+            .pages
+            .iter()
+            .filter(|p| is_dirty(p) && !out_paths.contains(&p.out_path))
+            .map(|p| p.out_path.clone())
+            .collect();
+
+        let mut pages: Vec<Content> = self
+            .pages
+            .iter()
+            .filter(|p| !is_dirty(p))
+            .cloned()
+            .collect();
+        pages.extend(fresh);
+
+        let site = Self {
+            pages,
+            assets: self.assets.clone(),
+            public_files: self.public_files.clone(),
+        };
+        Ok((site, Render::Pages { out_paths, stale }))
     }
 }
 
@@ -128,6 +181,13 @@ pub fn collect_content(paths: &LuaConfig) -> Result<Vec<Content>> {
 }
 
 pub fn collect_pages(config: &LuaStatisk) -> Result<Vec<Content>> {
+    collect_pages_where(config, |_| true)
+}
+
+fn collect_pages_where(
+    config: &LuaStatisk,
+    include: impl Fn(OutputId) -> bool,
+) -> Result<Vec<Content>> {
     let paths = &config.config;
     let mut pages = Vec::new();
     let mut explicit_outs: HashMap<&str, PathBuf> = HashMap::default();
@@ -136,10 +196,13 @@ pub fn collect_pages(config: &LuaStatisk) -> Result<Vec<Content>> {
         let Ok(relative) = file.strip_prefix(&paths.root) else {
             continue;
         };
-        let Some(output) = config.template_output(relative) else {
+        let Some((index, output)) = config.template_output(relative) else {
             tracing::debug!("no template output for {relative:?}, skipping");
             continue;
         };
+        if !include(index) {
+            continue;
+        }
 
         let mut page = Content::from_path(&file, &paths.templates, ContentType::from_ext(&file)?)?;
         if let Some(out) = &output.out {
@@ -148,6 +211,7 @@ pub fn collect_pages(config: &LuaStatisk) -> Result<Vec<Content>> {
             }
             page.set_out_path(out);
         }
+        page.output = Some(index);
         pages.push(page);
     }
 
@@ -167,8 +231,12 @@ fn collect_public_files(paths: &LuaConfig) -> Vec<PublicFile> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::collect_pages;
-    use crate::lua::{LuaStatisk, create_lua_context};
+    use super::{Render, Site, collect_pages};
+    use crate::{
+        build_mode::BuildMode,
+        lua::{LuaStatisk, create_lua_context},
+        watcher::{Change, ChangeKind, ChangeSet},
+    };
 
     fn example_config(outputs: &str) -> mlua::Result<LuaStatisk> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("example");
@@ -234,6 +302,77 @@ mod tests {
     fn out_shared_by_several_templates_is_an_error() {
         let config = example_config(r#"statisk.template("*.html"):out("x.html")"#).unwrap();
         assert!(collect_pages(&config).is_err());
+    }
+
+    fn changes(changes: &[(&str, ChangeKind)]) -> ChangeSet {
+        ChangeSet(
+            changes
+                .iter()
+                .map(|(path, kind)| Change {
+                    path: PathBuf::from(path),
+                    kind: *kind,
+                })
+                .collect(),
+        )
+    }
+
+    const OUTPUTS: &str = r#"
+        statisk.template("index.html"),
+        statisk.template("404.html"),
+        statisk.template("sitemap.xml"):watch("content/pages/*.typ"):watch("data/*.json")
+    "#;
+
+    fn rebuild(changeset: &ChangeSet) -> (usize, Render) {
+        let config = example_config(OUTPUTS).unwrap();
+        let site = Site::build(&config, BuildMode::Normal).unwrap();
+        let (next, render) = site.rebuild(&config, BuildMode::Normal, changeset).unwrap();
+        assert_eq!(next.pages.len(), site.pages.len());
+        (next.pages.len(), render)
+    }
+
+    fn rendered(changeset: &ChangeSet) -> Vec<PathBuf> {
+        match rebuild(changeset).1 {
+            Render::Pages {
+                mut out_paths,
+                stale,
+            } => {
+                assert!(stale.is_empty());
+                out_paths.sort();
+                out_paths
+            }
+            Render::Everything => panic!("expected a partial render"),
+        }
+    }
+
+    #[test]
+    fn page_template_change_renders_only_its_output() {
+        let changeset = changes(&[("templates/index.html", ChangeKind::Template)]);
+        assert_eq!(rendered(&changeset), vec![PathBuf::from("index.html")]);
+    }
+
+    #[test]
+    fn watched_path_renders_the_watching_output() {
+        let changeset = changes(&[("data/posts.json", ChangeKind::Watched)]);
+        assert_eq!(rendered(&changeset), vec![PathBuf::from("sitemap.xml")]);
+    }
+
+    #[test]
+    fn unmatched_change_renders_nothing() {
+        let changeset = changes(&[("other/file.txt", ChangeKind::Watched)]);
+        assert!(rendered(&changeset).is_empty());
+    }
+
+    #[test]
+    fn hardcoded_pipelines_render_everything() {
+        for (path, kind) in [
+            ("content/pages/about.typ", ChangeKind::Content),
+            ("templates/_base.html", ChangeKind::Layout),
+            ("css/styles.css", ChangeKind::CSS),
+            ("public/robots.txt", ChangeKind::Public),
+        ] {
+            let (_, render) = rebuild(&changes(&[(path, kind)]));
+            assert!(matches!(render, Render::Everything), "{path}");
+        }
     }
 
     #[test]

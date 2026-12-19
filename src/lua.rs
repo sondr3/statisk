@@ -84,16 +84,6 @@ impl LuaConfig {
             content: root.join(self.content),
         }
     }
-
-    pub fn is_reloadable(&self, p: &Path) -> bool {
-        (p.starts_with(&self.content) && p.extension().is_some_and(|p| p == "typ"))
-            || (p.starts_with(&self.templates) && p.extension().is_some_and(|p| p == "html"))
-            || (p.starts_with(&self.css) && p.extension().is_some_and(|p| p == "css"))
-            || (p.starts_with(&self.js)
-                && p.extension()
-                    .is_some_and(|p| p.eq("js") || p.eq("cjs") || p.eq("mjs")))
-            || p.starts_with(&self.public)
-    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -126,10 +116,17 @@ impl IntoLua for LuaAuthor {
 }
 
 impl LuaStatisk {
-    pub fn template_output(&self, path: &Path) -> Option<&Output> {
+    pub fn template_outputs(&self) -> impl Iterator<Item = (OutputId, &Output)> {
         self.outputs
             .iter()
-            .find(|o| matches!(o.kind, OutputKind::Template) && o.source.is_match(path))
+            .enumerate()
+            .filter(|(_, o)| matches!(o.kind, OutputKind::Template))
+            .map(|(i, o)| (OutputId(i), o))
+    }
+
+    pub fn template_output(&self, path: &Path) -> Option<(OutputId, &Output)> {
+        self.template_outputs()
+            .find(|(_, o)| o.source.is_match(path))
     }
 
     pub fn load(lua: &Lua, root: &Path) -> Result<Self> {
@@ -181,6 +178,9 @@ impl IntoLua for LuaStatisk {
         Ok(LuaValue::Table(table))
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct OutputId(usize);
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy)]
 pub enum OutputKind {

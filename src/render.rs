@@ -1,11 +1,11 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
 use crate::{
     asset::{Asset, PublicFile},
     build_mode::BuildMode,
-    content::ContentType,
+    content::{Content, ContentType},
     lua::LuaStatisk,
     minify::{self},
     site::Site,
@@ -34,22 +34,53 @@ pub fn write_content(
     templates: &Templates,
     site: &Site,
 ) -> Result<()> {
-    for page in site.pages.iter() {
-        write_file(
-            &config.config.out_dir.join(&page.out_path),
-            match (mode, page.kind) {
-                (BuildMode::Optimized, ContentType::XML | ContentType::Unknown) => {
-                    page.render(mode, templates, site, config)?.into()
-                }
-                (BuildMode::Optimized, ContentType::HTML | ContentType::Typst) => {
-                    minify::html(&page.render(mode, templates, site, config)?)?
-                }
-                (BuildMode::Normal, _) => page.render(mode, templates, site, config)?.into(),
-            },
-        )?;
+    site.pages
+        .iter()
+        .try_for_each(|page| write_page(config, mode, templates, site, page))
+}
+
+pub fn render_pages(
+    config: &LuaStatisk,
+    templates: &Templates,
+    mode: BuildMode,
+    site: &Site,
+    out_paths: &[PathBuf],
+    stale: &[PathBuf],
+) -> Result<()> {
+    site.pages
+        .iter()
+        .filter(|page| out_paths.contains(&page.out_path))
+        .try_for_each(|page| write_page(config, mode, templates, site, page))?;
+
+    for path in stale {
+        let file = config.config.out_dir.join(path);
+        if file.exists() {
+            std::fs::remove_file(file)?;
+        }
     }
 
     Ok(())
+}
+
+fn write_page(
+    config: &LuaStatisk,
+    mode: BuildMode,
+    templates: &Templates,
+    site: &Site,
+    page: &Content,
+) -> Result<()> {
+    write_file(
+        &config.config.out_dir.join(&page.out_path),
+        match (mode, page.kind) {
+            (BuildMode::Optimized, ContentType::XML | ContentType::Unknown) => {
+                page.render(mode, templates, site, config)?.into()
+            }
+            (BuildMode::Optimized, ContentType::HTML | ContentType::Typst) => {
+                minify::html(&page.render(mode, templates, site, config)?)?
+            }
+            (BuildMode::Normal, _) => page.render(mode, templates, site, config)?.into(),
+        },
+    )
 }
 
 pub fn copy_public_files(out: &Path, files: &[PublicFile]) -> Result<()> {
