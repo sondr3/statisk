@@ -227,7 +227,8 @@ impl OutputBuilder {
         let mut watcher = GlobSetBuilder::new();
         watcher.add(source.clone());
         for watch_glob in &self.globs {
-            watcher.add(Glob::new(&resolve_path(root, watch_glob)).context("invalid glob")?);
+            // watch globs are always relative to the site root, not the kind's base dir
+            watcher.add(Glob::new(&resolve_path(None, watch_glob)).context("invalid glob")?);
         }
 
         Ok(Output {
@@ -299,6 +300,11 @@ pub fn create_lua_context(root: &Path) -> LuaResult<Lua> {
     statisk_table.set(
         "copy",
         lua.create_function(|_, glob: String| Ok(OutputBuilder::new(OutputKind::Copy, glob)?))?,
+    )?;
+
+    statisk_table.set(
+        "template",
+        lua.create_function(|_, glob: String| Ok(OutputBuilder::new(OutputKind::Template, glob)?))?,
     )?;
 
     loaded.set("statisk", statisk_table)?;
