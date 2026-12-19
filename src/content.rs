@@ -93,6 +93,18 @@ impl Content {
         })
     }
 
+    /// Override the computed output path, e.g. from an output's `:out()`.
+    pub fn set_out_path(&mut self, out: &str) {
+        let out_path = PathBuf::from(out);
+        self.url = if out_path.file_name().is_some_and(|f| f == "index.html") {
+            let parent = out_path.parent().unwrap_or(Path::new(""));
+            format!("{}/", parent.to_string_lossy())
+        } else {
+            out.to_string()
+        };
+        self.out_path = out_path;
+    }
+
     pub fn render(
         &self,
         mode: BuildMode,

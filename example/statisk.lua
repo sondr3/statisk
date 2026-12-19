@@ -16,7 +16,10 @@ M.config = {
 }
 
 M.outputs = {
-    statisk.copy("./public/**")
+    statisk.copy("./public/**"),
+    statisk.template("index.html"),
+    statisk.template("404.html"),
+    statisk.template("sitemap.xml"),
 }
 
 return M

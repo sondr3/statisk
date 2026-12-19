@@ -2,7 +2,7 @@ use std::{
     clone::Clone,
     fmt,
     fmt::Formatter,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use anyhow::{Context, Result};
@@ -126,6 +126,12 @@ impl IntoLua for LuaAuthor {
 }
 
 impl LuaStatisk {
+    pub fn template_output(&self, path: &Path) -> Option<&Output> {
+        self.outputs
+            .iter()
+            .find(|o| matches!(o.kind, OutputKind::Template) && o.source.is_match(path))
+    }
+
     pub fn load(lua: &Lua, root: &Path) -> Result<Self> {
         let config = root.join("statisk.lua");
         let mut config: LuaStatisk = lua
@@ -231,6 +237,17 @@ impl OutputBuilder {
             watcher.add(Glob::new(&resolve_path(None, watch_glob)).context("invalid glob")?);
         }
 
+        if let Some(out) = &self.out {
+            let is_relative = Path::new(out)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+            if out.is_empty() || !is_relative {
+                return Err(LuaError::runtime(format!(
+                    "out path '{out}' must be a relative path inside the output directory"
+                )));
+            }
+        }
+
         Ok(Output {
             kind: self.kind,
             source: source.compile_matcher(),
@@ -253,10 +270,11 @@ impl OutputBuilder {
 
 fn resolve_path(base: Option<&Path>, glob: &str) -> String {
     let glob = glob.strip_prefix("./").unwrap_or(glob);
-    match base {
+    let glob = match base {
         Some(base) => base.join(glob).to_string_lossy().to_string(),
         None => glob.to_string(),
-    }
+    };
+    glob.strip_prefix("./").unwrap_or(&glob).to_string()
 }
 
 impl FromLua for OutputBuilder {

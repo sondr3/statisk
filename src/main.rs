@@ -48,7 +48,7 @@ fn rebuild_and_render(
         templates.reload(&config.config.templates)?;
     }
 
-    let next = site.rebuild(&config.config, mode, changeset)?;
+    let next = site.rebuild(config, mode, changeset)?;
     render_site(config, templates, mode, &next)?;
     Ok(next)
 }
@@ -57,7 +57,7 @@ fn rebuild_and_render(
 async fn main() -> Result<()> {
     let opts = Options::parse();
 
-    let offset = UtcOffset::current_local_offset().map_or(UtcOffset::UTC, |o| o);
+    let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
     let format = time::format_description::parse_borrowed::<3>("[hour]:[minute]:[second]")?;
     let timer = OffsetTime::new(offset, format);
     let fmt = tracing_subscriber::fmt::layer()
@@ -107,7 +107,7 @@ async fn main() -> Result<()> {
     let mut site = Site::new();
 
     if matches!(opts.cmd, None | Some(Cmds::Dev | Cmds::Build)) {
-        site = Site::build(&config.config, mode)?;
+        site = Site::build(&config, mode)?;
         render_site(&config, &templates, mode, &site)?;
 
         let done = now.elapsed();
