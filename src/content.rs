@@ -5,7 +5,10 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use jiff::civil::Date;
-use minijinja::{context, value::Value};
+use minijinja::{
+    context,
+    value::{Serde, Value},
+};
 use mlua::{IntoLua, Lua, LuaSerdeExt, serde::SerializeOptions};
 use serde::Serialize;
 use url::Url;
@@ -192,8 +195,7 @@ impl Content {
         let output = if self.kind == ContentType::Typst {
             templates.render_template(&self.layout(), context)?
         } else {
-            let env = templates.environment.acquire_env()?;
-            let template = env.template_from_str(&self.body)?;
+            let template = templates.environment.template_from_str(&self.body)?;
             template.render(context).context("Could not render")?
         };
 
@@ -221,7 +223,7 @@ impl Content {
             ..frontmatter_context,
             ..context! {
                 content => content,
-                canonical_url => config.site.url.join(&self.url)?,
+                canonical_url => Serde(config.site.url.join(&self.url)?),
             }
         })
     }

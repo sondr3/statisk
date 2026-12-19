@@ -11,9 +11,9 @@ use ahash::AHashMap;
 use anyhow::{Context, Result, anyhow};
 use minijinja::{
     Environment, State, Value, context, path_loader,
-    value::{Enumerator, Object, ObjectRepr},
+    syntax::SyntaxConfig,
+    value::{Enumerator, Object, ObjectRepr, Serde},
 };
-use minijinja_autoreload::AutoReloader;
 use minijinja_contrib::add_to_environment;
 
 use crate::{
@@ -62,7 +62,7 @@ pub struct Template {
 pub struct TemplatePath(pub Option<String>, pub String);
 
 pub struct Templates {
-    pub environment: AutoReloader,
+    pub environment: Environment<'static>,
     pub templates: AHashMap<TemplatePath, Template>,
 }
 
@@ -76,7 +76,7 @@ impl TrackedPages {
     pub fn wrap(pages: &[PageSummary]) -> (Value, Arc<AtomicBool>) {
         let used = Arc::new(AtomicBool::new(false));
         let tracked = TrackedPages {
-            pages: pages.iter().map(Value::from_serialize).collect(),
+            pages: pages.iter().map(|page| Serde(page).into()).collect(),
             used: used.clone(),
         };
         (Value::from_object(tracked), used)
@@ -106,31 +106,27 @@ pub fn create_base_context(
     pages: &Value,
 ) -> Value {
     context! {
-        mode => mode,
+        mode => Serde(mode),
         is_dev => matches!(mode, BuildMode::Normal),
-        assets => site.assets,
-        config => config,
+        assets => Serde(&site.assets),
+        config => Serde(config),
         pages => pages,
     }
 }
 
 impl Templates {
     pub fn new(root: &Path) -> Result<Self> {
-        let template_path = root.to_path_buf();
-        let env = AutoReloader::new(move |notifier| {
-            let mut env = Environment::new();
-            env.set_loader(path_loader(&template_path));
-            add_to_environment(&mut env);
-            env.add_function("get_asset", get_asset);
+        let mut env = Environment::new();
+        env.set_loader(path_loader(root));
+        add_to_environment(&mut env);
+        env.add_function("get_asset", get_asset);
 
-            env.set_trim_blocks(true);
-            env.set_lstrip_blocks(true);
-
-            notifier.set_fast_reload(true);
-
-            notifier.watch_path(&template_path, true);
-            Ok(env)
-        });
+        env.set_syntax(
+            SyntaxConfig::builder()
+                .trim_blocks(true)
+                .lstrip_blocks(true)
+                .build()?,
+        );
 
         let mut templates = Templates {
             environment: env,
@@ -179,8 +175,7 @@ impl Templates {
             .get(path)
             .ok_or_else(|| anyhow!("Could not find template"))?;
 
-        let env = self.environment.acquire_env()?;
-        let template = env.template_from_str(&template.content)?;
+        let template = self.environment.template_from_str(&template.content)?;
         template.render(context).context("Could not render")
     }
 }

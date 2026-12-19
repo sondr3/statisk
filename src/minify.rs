@@ -10,10 +10,10 @@ use oxc_mangler::MangleOptions;
 use oxc_minifier::{CompressOptions, Minifier, MinifierOptions};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
-use simple_minify_html::minify;
+use simple_minify_html::minify_str;
 
 pub fn html(content: &str) -> Vec<u8> {
-    minify(content.as_bytes(), None)
+    minify_str(content, None)
 }
 
 pub fn js(content: &str, kind: Option<SourceType>) -> String {
@@ -24,6 +24,7 @@ pub fn js(content: &str, kind: Option<SourceType>) -> String {
     let options = MinifierOptions {
         mangle: Some(MangleOptions::default()),
         compress: Some(CompressOptions::default()),
+        mangle_properties: None,
     };
     let ret = Minifier::new(options).minify(&allocator, &mut program);
     Codegen::new()

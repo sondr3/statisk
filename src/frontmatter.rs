@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use jiff::civil::Date;
-use minijinja::{Value, context};
+use minijinja::{Value, context, value::Serde};
 use serde::{Deserialize, Serialize};
 
 use crate::utils::toml_date_jiff_serde;
@@ -46,8 +46,8 @@ impl Frontmatter {
             subtitle => &self.subtitle,
             description => &self.description,
             slug => &self.slug,
-            last_modified => &self.last_modified,
-            created => &self.created
+            last_modified => Serde(&self.last_modified),
+            created => Serde(&self.created)
         }
     }
 }

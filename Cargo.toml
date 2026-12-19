@@ -11,53 +11,52 @@ version = "0.3.0"
 edition = "2024"
 
 [dependencies]
-ahash = "0.8.12"
-anyhow = "1.0.104"
+ahash = "0.8.17"
+anyhow = "1.0.105"
 axum = { version = "0.8.9", features = ["ws"] }
-brotli = "8.0.4"
-clap = { version = "4.6.2", features = ["derive"] }
-clap_complete = "4.6.7"
-flate2 = "1.1.9"
-globset = { version = "0.4.19", features = ["serde"] }
-ignore = "0.4.31"
-jiff = { version = "0.2.34", features = ["serde"] }
+brotli = "9.1.6"
+clap = { version = "4.6.10", features = ["derive"] }
+clap_complete = "4.6.12"
+flate2 = "1.1.11"
+globset = { version = "0.4.22", features = ["serde"] }
+ignore = "0.4.35"
+jiff = { version = "1.1.1", features = ["serde"] }
 lightningcss = { version = "1.0.0-alpha.72", default-features = false, features = ["browserslist", "bundler"] }
-minijinja = { version = "2.21.0", features = ["loader", "preserve_order", "speedups"] }
-minijinja-autoreload = "2.21.0"
-minijinja-contrib = { version = "2.21.0", features = ["datetime", "rand", "timezone", "unicode_wordwrap", "wordcount", "wordwrap"] }
-mlua = { version = "0.12.0", features = ["anyhow", "lua55", "macros", "mlua_derive", "serde", "vendored"] }
-notify = "8.2.0"
-notify-debouncer-full = { version = "0.7.0", features = ["macos_fsevent"] }
-oxc_allocator = "0.140.0"
-oxc_codegen = "0.140.0"
-oxc_mangler = "0.140.0"
-oxc_minifier = "0.140.0"
-oxc_parser = "0.140.0"
-oxc_span = "0.140.0"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
+minijinja = { version = "3.1.0", features = ["preserve_order", "serde", "speedups"] }
+minijinja-contrib = { version = "3.1.0", features = ["datetime", "rand", "timezone", "unicode_wordwrap", "wordcount", "wordwrap"] }
+mlua = { version = "0.12.3", features = ["anyhow", "lua55", "macros", "mlua_derive", "serde", "vendored"] }
+notify = "9.0.1"
+notify-debouncer-full = { version = "0.8.0", features = ["macos_fsevent"] }
+oxc_allocator = "0.162.0"
+oxc_codegen = "0.162.0"
+oxc_mangler = "0.162.0"
+oxc_minifier = "0.162.0"
+oxc_parser = "0.162.0"
+oxc_span = "0.162.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 sha1_smol = { version = "1.0.1", features = ["std"] }
-simple-minify-html = { version = "0.17.2", features = ["css", "js"] }
-time = { version = "0.3.54", features = ["local-offset", "serde-human-readable"] }
-tokio = { version = "1.53.0", features = ["full"] }
-toml = "1.1.3"
-tower-http = { version = "0.7.0", features = ["fs", "trace"] }
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter", "time"] }
+simple-minify-html = { version = "0.18.0", features = ["css", "js"] }
+time = { version = "0.3.55", features = ["local-offset", "serde-human-readable"] }
+tokio = { version = "1.54.2", features = ["full"] }
+toml = "1.2.3"
+tower-http = { version = "0.7.1", features = ["fs", "trace"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "time"] }
 typst = "0.15.1"
 typst-html = "0.15.1"
-url = { version = "2.5.8", features = ["serde"] }
-walkdir = "2.5.0"
-zstd = "0.13.3"
+url = { version = "2.5.9", features = ["serde"] }
+walkdir = "3.1.1"
+zstd = "0.14.5"
 
 [dev-dependencies]
-insta = { version = "1.48.0", features = ["toml"] }
+insta = { version = "1.49.0", features = ["toml"] }
 tempfile = "3.27.0"
 
 [build-dependencies]
-clap = { version = "4.6.2", features = ["derive"] }
-clap_complete = "4.6.7"
-clap_mangen = "0.3.0"
+clap = { version = "4.6.10", features = ["derive"] }
+clap_complete = "4.6.12"
+clap_mangen = "0.3.4"
 
 [profile.dev.package]
 insta.opt-level = 3
