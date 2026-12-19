@@ -18,7 +18,7 @@ use crate::{
 };
 
 #[allow(clippy::upper_case_acronyms)]
-#[derive(Debug, Copy, Clone, Serialize)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub enum ContentType {
     HTML,
     XML,
@@ -52,7 +52,7 @@ pub struct Content {
     pub output: Option<OutputId>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PageSummary {
     pub title: String,
     pub subtitle: Option<String>,

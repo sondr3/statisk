@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 use crate::{
     asset::{Asset, PublicFile, is_buildable_css_file, is_js},
     build_mode::BuildMode,
-    content::{Content, ContentType},
+    content::{Content, ContentType, PageSummary},
     lua::{LuaConfig, LuaStatisk, OutputId},
     templating::{is_page, is_partial},
     utils::{find_files, is_file},
@@ -40,8 +40,7 @@ impl Site {
 
     pub fn build(config: &LuaStatisk, mode: BuildMode) -> Result<Self> {
         let paths = &config.config;
-        let mut pages = collect_content(paths)?;
-        pages.extend(collect_pages(config)?);
+        let pages = collect_all_pages(config)?;
 
         let mut assets = collect_css(paths, mode)?;
         assets.extend(collect_js(paths, mode)?);
@@ -102,9 +101,7 @@ impl Site {
         };
 
         let pages = if pages_changed {
-            let mut pages = collect_content(paths)?;
-            pages.extend(collect_pages(config)?);
-            pages
+            collect_all_pages(config)?
         } else {
             self.pages.clone()
         };
@@ -151,14 +148,36 @@ impl Site {
             .cloned()
             .collect();
         pages.extend(fresh);
+        sort_pages(&mut pages);
+
+        let render = if summaries(&self.pages, config)? == summaries(&pages, config)? {
+            Render::Pages { out_paths, stale }
+        } else {
+            Render::Everything
+        };
 
         let site = Self {
             pages,
             assets: self.assets.clone(),
             public_files: self.public_files.clone(),
         };
-        Ok((site, Render::Pages { out_paths, stale }))
+        Ok((site, render))
     }
+}
+
+fn summaries(pages: &[Content], config: &LuaStatisk) -> Result<Vec<PageSummary>> {
+    pages.iter().map(|p| p.summary(config)).collect()
+}
+
+fn sort_pages(pages: &mut [Content]) {
+    pages.sort_by(|a, b| a.out_path.cmp(&b.out_path));
+}
+
+fn collect_all_pages(config: &LuaStatisk) -> Result<Vec<Content>> {
+    let mut pages = collect_content(&config.config)?;
+    pages.extend(collect_pages(config)?);
+    sort_pages(&mut pages);
+    Ok(pages)
 }
 
 fn collect_css(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
@@ -241,6 +260,7 @@ mod tests {
         build_mode::BuildMode,
         lua::{LuaStatisk, create_lua_context},
         templating::Templates,
+        utils::{find_files, is_file},
         watcher::{Change, ChangeKind, ChangeSet},
     };
 
@@ -257,9 +277,101 @@ mod tests {
         }
     }
 
+    fn example_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("example")
+    }
+
     fn example_config(outputs: &str) -> mlua::Result<Loaded> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("example");
-        let lua = create_lua_context(&root)?;
+        load_config(&example_dir(), outputs)
+    }
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("statisk-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            for dir in ["templates", "content"] {
+                for file in find_files(&example_dir().join(dir), is_file) {
+                    let target = root.join(file.strip_prefix(example_dir()).unwrap());
+                    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+                    std::fs::copy(&file, &target).unwrap();
+                }
+            }
+            Scratch(root.canonicalize().unwrap())
+        }
+
+        fn edit(&self, path: &str, from: &str, to: &str) {
+            let file = self.0.join(path);
+            let content = std::fs::read_to_string(&file).unwrap();
+            assert!(content.contains(from));
+            std::fs::write(file, content.replace(from, to)).unwrap();
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn rebuild_after(name: &str, change: impl Fn(&Scratch)) -> Render {
+        let scratch = Scratch::new(name);
+        let config = load_config(&scratch.0, OUTPUTS).unwrap();
+        let site = Site::build(&config, BuildMode::Normal).unwrap();
+        change(&scratch);
+        let changeset = changes(&[("templates/index.html", ChangeKind::Template)]);
+        site.rebuild(&config, BuildMode::Normal, &changeset)
+            .unwrap()
+            .1
+    }
+
+    #[test]
+    fn body_only_edit_stays_partial() {
+        let render = rebuild_after("body", |s| {
+            s.edit("templates/index.html", "Hello World!", "Hello there!")
+        });
+        match render {
+            Render::Pages { out_paths, stale } => {
+                assert_eq!(out_paths, vec![PathBuf::from("index.html")]);
+                assert!(stale.is_empty());
+            }
+            Render::Everything => panic!("expected a partial render"),
+        }
+    }
+
+    #[test]
+    fn frontmatter_edit_renders_everything() {
+        let render = rebuild_after("frontmatter", |s| {
+            s.edit(
+                "templates/index.html",
+                r#"title = "Home""#,
+                r#"title = "Start""#,
+            )
+        });
+        assert!(matches!(render, Render::Everything));
+    }
+
+    #[test]
+    fn removed_page_renders_everything() {
+        let render = rebuild_after("removed", |s| {
+            std::fs::remove_file(s.0.join("templates/index.html")).unwrap()
+        });
+        assert!(matches!(render, Render::Everything));
+    }
+
+    #[test]
+    fn pages_are_sorted_by_output_path() {
+        let config = example_config(OUTPUTS).unwrap();
+        let site = Site::build(&config, BuildMode::Normal).unwrap();
+        let paths: Vec<_> = site.pages.iter().map(|p| p.out_path.clone()).collect();
+        let mut sorted = paths.clone();
+        sorted.sort();
+        assert_eq!(paths, sorted);
+    }
+
+    fn load_config(root: &Path, outputs: &str) -> mlua::Result<Loaded> {
+        let lua = create_lua_context(root)?;
         let statisk = lua
             .load(format!(
                 r#"
