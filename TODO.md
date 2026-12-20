@@ -81,8 +81,9 @@ the minijinja and `ignore` sources; the binary was not run.
 
 ## Missing features
 
-- [ ] **Custom frontmatter:** fields are fixed, so there is no `draft`, `tags`
-      or arbitrary `extra` data.
+- [x] **Custom frontmatter:** `extra` holds arbitrary data and is exposed to
+      templates and filters. `draft` pages are only built in dev. Unknown
+      fields are an error.
 - [ ] **Data files:** `:watch("data/*.json")` exists, but nothing can load data
       into templates.
 - [ ] **Feeds:** `PageSummary` has no body or rendered content, so a full-text

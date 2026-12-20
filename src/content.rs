@@ -14,7 +14,7 @@ use serde::Serialize;
 use url::Url;
 
 use crate::{
-    frontmatter::Frontmatter,
+    frontmatter::{Extra, Frontmatter},
     lua::{LuaStatisk, OutputId},
     render::RenderPass,
     templating::{TemplatePath, TrackedPages},
@@ -70,6 +70,8 @@ pub struct PageSummary {
     pub slug: Option<String>,
     pub last_modified: Option<Date>,
     pub created: Option<Date>,
+    pub draft: bool,
+    pub extra: Extra,
     pub url: String,
     pub canonical_url: Url,
     pub out_path: String,
@@ -95,6 +97,8 @@ impl Content {
             slug: self.frontmatter.slug.clone(),
             last_modified: self.frontmatter.last_modified,
             created: self.frontmatter.created,
+            draft: self.frontmatter.draft,
+            extra: self.frontmatter.extra.clone(),
             url: self.url.clone(),
             canonical_url: config.site.url.join(&self.url)?,
             out_path: self.out_path.to_string_lossy().to_string(),

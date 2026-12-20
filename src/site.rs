@@ -37,7 +37,7 @@ pub struct Site {
 impl Site {
     pub fn build(config: &LuaStatisk, mode: BuildMode) -> Result<Self> {
         let paths = &config.config;
-        let pages = collect_all_pages(config)?;
+        let pages = collect_all_pages(config, mode)?;
 
         let assets = collect_assets(paths, mode)?;
         let public_files = collect_public_files(config)?;
@@ -115,6 +115,7 @@ impl Site {
             .cloned()
             .collect();
         pages.extend(fresh);
+        drop_drafts(&mut pages, mode);
         sort_pages(&mut pages);
         ensure_unique_out_paths(&pages, &paths.root)?;
 
@@ -215,9 +216,16 @@ fn ensure_unique_out_paths(pages: &[Content], root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn collect_all_pages(config: &LuaStatisk) -> Result<Vec<Content>> {
+fn drop_drafts(pages: &mut Vec<Content>, mode: BuildMode) {
+    if mode == BuildMode::Optimized {
+        pages.retain(|page| !page.frontmatter.draft);
+    }
+}
+
+fn collect_all_pages(config: &LuaStatisk, mode: BuildMode) -> Result<Vec<Content>> {
     let mut pages = collect_content(&config.config)?;
     pages.extend(collect_pages(config)?);
+    drop_drafts(&mut pages, mode);
     sort_pages(&mut pages);
     ensure_unique_out_paths(&pages, &config.config.root)?;
     Ok(pages)
@@ -583,6 +591,63 @@ mod tests {
             error.to_string(),
             "both content/blog/about.typ and content/pages/about.typ \
              would be written to 'about/index.html'"
+        );
+    }
+
+    #[test]
+    fn drafts_are_only_built_in_dev() {
+        let scratch = Scratch::new();
+        scratch.edit(
+            "content/pages/other.typ",
+            "description:",
+            "draft: true, description:",
+        );
+        let config = load_config(&scratch.root, OUTPUTS);
+
+        let dev = Site::build(&config, BuildMode::Normal).unwrap();
+        assert!(out_paths(&dev.pages).contains(&PathBuf::from("other/index.html")));
+
+        let production = Site::build(&config, BuildMode::Optimized).unwrap();
+        assert!(!out_paths(&production.pages).contains(&PathBuf::from("other/index.html")));
+    }
+
+    #[test]
+    fn extra_reaches_templates_and_filters() {
+        let scratch = Scratch::new();
+        scratch.write(
+            "content/projects/statisk.typ",
+            "#metadata((title: \"statisk\", extra: (language: \"Rust\"))) <frontmatter>",
+        );
+        scratch.write(
+            "templates/projects.html",
+            "+++\ntitle = \"Projects\"\nslug = \"projects\"\n[extra]\nsince = 2024-01-02\n+++\n\
+             {{ extra.since }}:{% for p in pages %}{{ p.title }}={{ p.extra.language }}{% endfor %}",
+        );
+        scratch.write("templates/projects/[page].html", "{{ extra.language }}");
+
+        let outputs = r#"statisk.template("projects.html"):filter(function(page)
+            return page.extra.language == "Rust"
+        end)"#;
+        let config = load_config(&scratch.root, outputs);
+        let templates = Templates::new(&config.config.templates).unwrap();
+        let mut site = Site::build(&config, BuildMode::Normal).unwrap();
+        render_site(&config, &templates, BuildMode::Optimized, &mut site).unwrap();
+
+        let read = |path: &str| std::fs::read_to_string(config.config.out_dir.join(path)).unwrap();
+        assert_eq!(read("projects/index.html"), "2024-01-02:statisk=Rust");
+        assert_eq!(read("statisk/index.html"), "Rust");
+    }
+
+    #[test]
+    fn unknown_frontmatter_fields_are_an_error() {
+        let scratch = Scratch::new();
+        scratch.edit(INDEX, "title =", "tags = []\ntitle =");
+
+        let config = load_config(&scratch.root, OUTPUTS);
+        let error = Site::build(&config, BuildMode::Normal).err().unwrap();
+        assert!(
+            format!("{error:#}").contains("unknown field `tags`"),
+            "{error:#}"
         );
     }
 

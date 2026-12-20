@@ -112,7 +112,21 @@ description = "Welcome"
 ```
 
 The fields are `title` (required), `subtitle`, `description`, `slug`, `layout`,
-`last_modified` and `created`. XML templates may leave the frontmatter out.
+`last_modified`, `created`, `draft` and `extra`. Any other field is an error.
+XML templates may leave the frontmatter out.
+
+A page with `draft = true` is built by `statisk dev` and left out of production
+builds. `extra` is a table for your own data:
+
+```toml
+[extra]
+repo = "https://github.com/sondr3/statisk"
+language = "Rust"
+```
+
+In Typst that is `extra: (repo: "...", language: "Rust")`. Templates read it as
+`extra.language`, or `page.extra.language` for an entry in `pages`, and filters
+in `statisk.lua` see `page.extra` and `page.draft` too.
 
 A Typst file in `content/` declares the same fields as metadata, and can import
 `_*.typ` files from its own directory:
@@ -137,7 +151,7 @@ HTML and XML templates; use `|safe` for trusted HTML.
 
 | Name | Value |
 | --- | --- |
-| `title`, `subtitle`, `description`, `slug`, `last_modified`, `created` | the page's frontmatter |
+| `title`, `subtitle`, `description`, `slug`, `last_modified`, `created`, `draft`, `extra` | the page's frontmatter |
 | `content` | the rendered Typst document, in a layout |
 | `canonical_url` | the page's absolute URL |
 | `pages` | every page: its frontmatter plus `url`, `canonical_url`, `out_path`, `dir` and `kind` |
