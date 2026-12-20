@@ -1,0 +1,21 @@
++++
+title = "Blog"
+description = "Every post"
++++
+
+{% extends "_base.html" %}
+
+{% block content %}
+<main class="main">
+    <section>
+        <h1>{{ title }}, page {{ number }} of {{ last }}</h1>
+        <ul>
+            {% for post in pages %}
+            <li><a href="/{{ post.url }}">{{ post.title }}</a></li>
+            {% endfor %}
+        </ul>
+        {% if number > 1 %}<a rel="prev" href="/blog/{% if number > 2 %}{{ number - 1 }}/{% endif %}">Newer</a>{% endif %}
+        {% if number < last %}<a rel="next" href="/blog/{{ number + 1 }}/">Older</a>{% endif %}
+    </section>
+</main>
+{% endblock %}

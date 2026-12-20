@@ -11,6 +11,12 @@ description = "Welcome"
         <h1 id="hello">
             <span>Hello World!</span>
         </h1>
+        <p>By {{ data.author }}</p>
+        <ul>
+            {% for link in data.links %}
+            <li><a href="{{ link.url }}">{{ link.name }}</a></li>
+            {% endfor %}
+        </ul>
     </section>
 </main>
 {% endblock %}

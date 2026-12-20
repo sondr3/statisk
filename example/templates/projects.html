@@ -1,0 +1,24 @@
++++
+title = "Projects"
+description = "Things written in Rust"
+slug = "projects"
+
+[extra]
+since = 2024-01-02
++++
+
+{% extends "_base.html" %}
+
+{% block content %}
+<main class="main">
+    <section>
+        <h1>{{ title }}</h1>
+        <p>Since {{ extra.since }}</p>
+        <ul>
+            {% for project in pages %}
+            <li><a href="/{{ project.url }}">{{ project.title }}</a> ({{ project.extra.language }})</li>
+            {% endfor %}
+        </ul>
+    </section>
+</main>
+{% endblock %}

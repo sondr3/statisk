@@ -35,6 +35,14 @@ the minijinja and `ignore` sources; the binary was not run.
       `content` is marked safe.
 - [x] **`statisk.lua` is not watched.** A change reloads the config, templates,
       site and watcher. A changed `out_dir` still needs a restart to be served.
+- [ ] **Typst pages cannot set `created` or `last_modified`.** The fields only
+      deserialize from a TOML datetime, so both `"2026-01-05"` and
+      `datetime(year: 2026, month: 1, day: 5)` in Typst frontmatter fail with
+      "expected a TOML datetime". The example posts use `extra.date` instead.
+- [ ] **`:each` gets pages in directory-walk order.** `expand` in
+      `src/site.rs` calls the Lua function before `sort_pages`, so the order
+      of `pages` depends on the file system and can differ between macOS and
+      Linux. The example config sorts the posts itself.
 
 ## Performance
 
@@ -100,10 +108,7 @@ the minijinja and `ignore` sources; the binary was not run.
 
 ## Testing
 
-- [ ] **Integration tests against the example site:** the `:each` tests in
-      `src/site.rs` define a small site inline (a Lua config, posts and
-      templates). Add posts, tags and `:each` outputs to `example/`, test them
-      by building the example from `tests/`, and shrink the inline tests. The
-      crate is binary-only, so that means running the binary or adding a
-      library target. The unit tests that copy `example/` assert exact page
-      lists and need updating alongside.
+- [x] **Integration tests against the example site:** `tests/example.rs`
+      copies `example/` to a temporary directory, builds it with the binary
+      and reads the output. The unit tests in `src/site.rs` use their own
+      small site and cover rebuilds, dev mode and errors.

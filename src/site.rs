@@ -424,7 +424,6 @@ mod tests {
         lua::{LuaStatisk, create_lua_context},
         render::{RenderPass, render_rebuild, render_site},
         templating::Templates,
-        utils::{find_files, is_file},
         watcher::{Change, ChangeKind, ChangeSet},
     };
 
@@ -435,6 +434,39 @@ mod tests {
         statisk.copy("fonts/*")
     "#;
     const INDEX: &str = "templates/index.html";
+    const FIXTURE: &[(&str, &str)] = &[
+        (
+            "templates/_base.html",
+            "<title>{{ title }}</title>{% block content %}{% endblock %}",
+        ),
+        (
+            INDEX,
+            "+++\ntitle = \"Home\"\n+++\n{% extends \"_base.html\" %}\n\
+             {% block content %}Hello World!{% endblock %}",
+        ),
+        (
+            "templates/404.html",
+            "+++\ntitle = \"404\"\n+++\n{% extends \"_base.html\" %}",
+        ),
+        (
+            "templates/sitemap.xml",
+            "{% for page in pages %}<url><loc>{{ page.canonical_url }}</loc></url>{% endfor %}",
+        ),
+        (
+            "templates/pages/[page].html",
+            "{% extends \"_base.html\" %}\n{% block content %}{{ content }}{% endblock %}",
+        ),
+        (
+            "content/pages/about.typ",
+            "#metadata((title: \"About\", description: \"About me\")) <frontmatter>\n\n\
+             == Hello, world!",
+        ),
+        (
+            "content/pages/other.typ",
+            "#metadata((title: \"Other page\", description: \"Some other page\")) <frontmatter>\n\n\
+             With words",
+        ),
+    ];
 
     struct Loaded {
         _lua: Lua,
@@ -465,14 +497,6 @@ mod tests {
         Loaded { _lua: lua, statisk }
     }
 
-    fn example_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("example")
-    }
-
-    fn example(outputs: &str) -> Loaded {
-        load_config(&example_dir(), outputs)
-    }
-
     struct Scratch {
         _dir: TempDir,
         root: PathBuf,
@@ -482,14 +506,15 @@ mod tests {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().canonicalize().unwrap();
-            for sources in ["templates", "content"] {
-                for file in find_files(&example_dir().join(sources), is_file) {
-                    let target = root.join(file.strip_prefix(example_dir()).unwrap());
-                    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-                    std::fs::copy(&file, &target).unwrap();
-                }
+            let scratch = Scratch { _dir: dir, root };
+            for (path, content) in FIXTURE {
+                scratch.write(path, content);
             }
-            Scratch { _dir: dir, root }
+            scratch
+        }
+
+        fn config(&self, outputs: &str) -> Loaded {
+            load_config(&self.root, outputs)
         }
 
         fn edit(&self, path: &str, from: &str, to: &str) {
@@ -535,7 +560,8 @@ mod tests {
     }
 
     fn rebuild(path: &str, kind: ChangeKind) -> Option<Vec<PathBuf>> {
-        let config = example(OUTPUTS);
+        let scratch = Scratch::new();
+        let config = scratch.config(OUTPUTS);
         let site = Site::build(&config, BuildMode::Normal).unwrap();
         let (next, render) = site
             .rebuild(&config, BuildMode::Normal, &change(path, kind))
@@ -549,7 +575,7 @@ mod tests {
         edit: impl Fn(&Scratch),
     ) -> (Option<Vec<PathBuf>>, Vec<PathBuf>) {
         let scratch = Scratch::new();
-        let config = load_config(&scratch.root, OUTPUTS);
+        let config = scratch.config(OUTPUTS);
         let templates = Templates::new(&config.config.templates).unwrap();
         let mut site = Site::build(&config, BuildMode::Normal).unwrap();
         if render_first {
@@ -574,7 +600,8 @@ mod tests {
     }
 
     fn render(outputs: &str, out_path: &str) -> anyhow::Result<String> {
-        let config = example(outputs);
+        let scratch = Scratch::new();
+        let config = scratch.config(outputs);
         let templates = Templates::new(&config.config.templates).unwrap();
         let site = Site::build(&config, BuildMode::Normal).unwrap();
         let page = site
@@ -587,77 +614,11 @@ mod tests {
     }
 
     #[test]
-    fn outputs_select_which_templates_become_pages() {
-        for (outputs, expected) in [
-            (r#"statisk.copy("public/**")"#, paths(&[])),
-            (
-                r#"statisk.template("index.html"), statisk.template("sitemap.xml")"#,
-                paths(&["index.html", "sitemap.xml"]),
-            ),
-            (
-                r#"statisk.template("**")"#,
-                paths(&["404.html", "index.html", "sitemap.xml"]),
-            ),
-        ] {
-            let mut pages = out_paths(&collect_pages(&example(outputs)).unwrap());
-            pages.sort();
-            assert_eq!(pages, expected, "{outputs}");
-        }
-    }
-
-    #[test]
-    fn out_overrides_the_output_path() {
-        let config = example(r#"statisk.template("sitemap.xml"):out("meta/map.xml")"#);
-        let pages = collect_pages(&config).unwrap();
-        assert_eq!(out_paths(&pages), paths(&["meta/map.xml"]));
-        assert_eq!(pages[0].url, "meta/map.xml");
-    }
-
-    #[test]
     fn out_shared_by_several_templates_is_an_error() {
-        let config = example(r#"statisk.template("*.html"):out("x.html")"#);
+        let scratch = Scratch::new();
+        let config = scratch.config(r#"statisk.template("*.html"):out("x.html")"#);
         let error = collect_pages(&config).unwrap_err().to_string();
         assert!(error.ends_with("would be written to 'x.html'"), "{error}");
-    }
-
-    #[test]
-    fn pages_are_sorted_and_skip_ignored_sources() {
-        let scratch = Scratch::new();
-        std::fs::write(
-            scratch.root.join(".statiskignore"),
-            "content/pages/other.typ\ntemplates/404.html\n",
-        )
-        .unwrap();
-        let site = Site::build(&load_config(&scratch.root, OUTPUTS), BuildMode::Normal).unwrap();
-        assert_eq!(
-            out_paths(&site.pages),
-            paths(&["about/index.html", "index.html", "sitemap.xml"])
-        );
-    }
-
-    #[test]
-    fn copy_outputs_select_the_files_to_copy() {
-        let scratch = Scratch::new();
-        scratch.write("public/robots.txt", "");
-        scratch.write("public/.well-known/security.txt", "");
-        scratch.write("CNAME", "");
-
-        for (outputs, expected) in [
-            (
-                r#"statisk.copy("./public/**")"#,
-                paths(&[".well-known/security.txt", "robots.txt"]),
-            ),
-            (
-                r#"statisk.copy("CNAME"):out("meta")"#,
-                paths(&["meta/CNAME"]),
-            ),
-        ] {
-            let config = load_config(&scratch.root, outputs);
-            let site = Site::build(&config, BuildMode::Normal).unwrap();
-            let mut copied: Vec<_> = site.public_files.iter().map(|f| f.dest.clone()).collect();
-            copied.sort();
-            assert_eq!(copied, expected, "{outputs}");
-        }
     }
 
     #[test]
@@ -666,7 +627,7 @@ mod tests {
         let about = std::fs::read_to_string(scratch.root.join("content/pages/about.typ")).unwrap();
         scratch.write("content/blog/about.typ", &about);
 
-        let config = load_config(&scratch.root, OUTPUTS);
+        let config = scratch.config(OUTPUTS);
         let error = Site::build(&config, BuildMode::Normal).err().unwrap();
         assert_eq!(
             error.to_string(),
@@ -683,7 +644,7 @@ mod tests {
             "description:",
             "draft: true, description:",
         );
-        let config = load_config(&scratch.root, OUTPUTS);
+        let config = scratch.config(OUTPUTS);
 
         let dev = Site::build(&config, BuildMode::Normal).unwrap();
         assert!(out_paths(&dev.pages).contains(&PathBuf::from("other/index.html")));
@@ -693,149 +654,33 @@ mod tests {
     }
 
     #[test]
-    fn extra_reaches_templates_and_filters() {
-        let scratch = Scratch::new();
-        scratch.write(
-            "content/projects/statisk.typ",
-            "#metadata((title: \"statisk\", extra: (language: \"Rust\"))) <frontmatter>",
-        );
-        scratch.write(
-            "templates/projects.html",
-            "+++\ntitle = \"Projects\"\nslug = \"projects\"\n[extra]\nsince = 2024-01-02\n+++\n\
-             {{ extra.since }}:{% for p in pages %}{{ p.title }}={{ p.extra.language }}{% endfor %}",
-        );
-        scratch.write("templates/projects/[page].html", "{{ extra.language }}");
-
-        let outputs = r#"statisk.template("projects.html"):filter(function(page)
-            return page.extra.language == "Rust"
-        end)"#;
-        let config = load_config(&scratch.root, outputs);
-        let templates = Templates::new(&config.config.templates).unwrap();
-        let mut site = Site::build(&config, BuildMode::Normal).unwrap();
-        render_site(&config, &templates, BuildMode::Optimized, &mut site).unwrap();
-
-        let read = |path: &str| std::fs::read_to_string(config.config.out_dir.join(path)).unwrap();
-        assert_eq!(read("projects/index.html"), "2024-01-02:statisk=Rust");
-        assert_eq!(read("statisk/index.html"), "Rust");
-    }
-
-    #[test]
-    fn data_reaches_templates() {
-        let scratch = Scratch::new();
-        scratch.write(
-            "data/projects.lua",
-            r#"return { { name = "statisk", language = "Rust" } }"#,
-        );
-        scratch.write(
-            "templates/projects.html",
-            "+++\ntitle = \"Projects\"\nslug = \"projects\"\n+++\n\
-             {{ data.author }}:{% for p in data.projects %}{{ p.name }}={{ p.language }}{% endfor %}",
-        );
-
-        let lua = create_lua_context(&scratch.root).unwrap();
-        let config: LuaStatisk = lua
-            .load(
-                r#"
-                local statisk = require("statisk")
-                return {
-                    site = { url = "https://www.example.org", title = "Example" },
-                    data = { author = "Sondre", projects = require("data.projects") },
-                    outputs = { statisk.template("projects.html") },
-                }"#,
-            )
-            .eval()
-            .unwrap();
-        let templates = Templates::new(&config.config.templates).unwrap();
-        let mut site = Site::build(&config, BuildMode::Normal).unwrap();
-        render_site(&config, &templates, BuildMode::Optimized, &mut site).unwrap();
-
-        let output = config.config.out_dir.join("projects/index.html");
-        assert_eq!(
-            std::fs::read_to_string(output).unwrap(),
-            "Sondre:statisk=Rust"
-        );
-    }
-
-    #[test]
-    fn pages_carry_the_content_of_typst_pages() {
-        let scratch = Scratch::new();
-        scratch.write(
-            "templates/feed.xml",
-            "{% for p in pages %}[{{ p.title }}:{{ p.content }}]{% endfor %}",
-        );
-        scratch.write(
-            "templates/all.html",
-            "+++\ntitle = \"All\"\nslug = \"all\"\n+++\n\
-             {% for p in pages %}[{{ p.title }}:{{ p.content | safe }}]{% endfor %}",
-        );
-
-        let outputs = r#"statisk.template("feed.xml"), statisk.template("all.html")"#;
-        let config = load_config(&scratch.root, outputs);
-        let templates = Templates::new(&config.config.templates).unwrap();
-        let mut site = Site::build(&config, BuildMode::Normal).unwrap();
-        render_site(&config, &templates, BuildMode::Optimized, &mut site).unwrap();
-
-        let read = |path: &str| std::fs::read_to_string(config.config.out_dir.join(path)).unwrap();
-        let feed = read("feed.xml");
-        assert!(feed.contains("[About:&lt;h3&gt;Hello, world!"), "{feed}");
-        assert!(feed.contains("[All:]"), "{feed}");
-        let all = read("all/index.html");
-        assert!(all.contains("[About:<h3>Hello, world!</h3>"), "{all}");
-    }
-
-    #[test]
-    fn typst_pages_load_files_from_the_content_directory() {
+    fn typst_pages_follow_the_files_they_load() {
         let scratch = Scratch::new();
         scratch.write("content/_shared/names.typ", "#let name = \"shared\"");
-        scratch.write("content/pages/_local.typ", "#let local = \"local\"");
         scratch.write("content/pages/facts.json", r#"{ "answer": 42 }"#);
-        scratch.write(
-            "content/pages/dot.svg",
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>"#,
-        );
         scratch.write(
             "content/pages/assets.typ",
             "#metadata((title: \"Assets\")) <frontmatter>\n\
              #import \"/_shared/names.typ\": name\n\
-             #import \"_local.typ\": local\n\
-             #name #local #json(\"facts.json\").answer\n\
-             #image(\"dot.svg\")\n\
+             #name #json(\"facts.json\").answer\n\
              #datetime.today().display(\"[year]\")",
         );
 
-        let config = load_config(&scratch.root, OUTPUTS);
+        let config = scratch.config(OUTPUTS);
         let site = Site::build(&config, BuildMode::Normal).unwrap();
-        assert_eq!(
-            out_paths(&site.pages),
-            paths(&[
-                "404.html",
-                "about/index.html",
-                "assets/index.html",
-                "index.html",
-                "other/index.html",
-                "sitemap.xml"
-            ])
-        );
-
         let page = site
             .pages
             .iter()
             .find(|p| p.out_path == Path::new("assets/index.html"))
             .unwrap();
-        assert!(page.body.contains("shared local 42"), "{}", page.body);
-        assert!(
-            page.body.contains("src=\"data:image/svg+xml"),
-            "{}",
-            page.body
-        );
-        assert!(page.body.contains("<p>20"), "{}", page.body);
+        assert!(page.body.contains("shared 42 20"), "{}", page.body);
 
         scratch.edit("content/pages/facts.json", "42", "43");
         scratch.edit("content/_shared/names.typ", "shared", "common");
         for (path, expected) in [
-            ("content/pages/facts.json", "common local 43"),
-            ("content/_shared/names.typ", "common local 43"),
-            ("content/pages/about.typ", "shared local 42"),
+            ("content/pages/facts.json", "common 43"),
+            ("content/_shared/names.typ", "common 43"),
+            ("content/pages/about.typ", "shared 42"),
         ] {
             let (next, _) = site
                 .rebuild(
@@ -895,27 +740,11 @@ mod tests {
         let scratch = Scratch::new();
         scratch.edit(INDEX, "title =", "tags = []\ntitle =");
 
-        let config = load_config(&scratch.root, OUTPUTS);
+        let config = scratch.config(OUTPUTS);
         let error = Site::build(&config, BuildMode::Normal).err().unwrap();
         assert!(
             format!("{error:#}").contains("unknown field `tags`"),
             "{error:#}"
-        );
-    }
-
-    #[test]
-    fn assets_keep_their_directories() {
-        let scratch = Scratch::new();
-        scratch.write("css/styles.css", "");
-        scratch.write("css/print/styles.css", "");
-
-        let config = load_config(&scratch.root, OUTPUTS);
-        let site = Site::build(&config, BuildMode::Normal).unwrap();
-        let mut assets: Vec<_> = site.assets.iter().map(|a| a.build_path.clone()).collect();
-        assets.sort();
-        assert_eq!(
-            assets,
-            paths(&["livereload.js", "print/styles.css", "styles.css"])
         );
     }
 
@@ -947,7 +776,7 @@ mod tests {
     fn removed_sources_make_their_outputs_stale() {
         let scratch = Scratch::new();
         scratch.write("css/print.css", "");
-        let config = load_config(&scratch.root, OUTPUTS);
+        let config = scratch.config(OUTPUTS);
         let site = Site::build(&config, BuildMode::Normal).unwrap();
 
         std::fs::remove_file(scratch.root.join("content/pages/other.typ")).unwrap();
@@ -1007,29 +836,6 @@ mod tests {
         });
         assert_eq!(rendered, Some(paths(&["index.html"])));
         assert_eq!(uses_pages, paths(&["index.html", "sitemap.xml"]));
-    }
-
-    #[test]
-    fn filter_selects_the_pages_a_template_sees() {
-        let unfiltered = render(
-            r#"statisk.template("index.html"), statisk.template("sitemap.xml")"#,
-            "sitemap.xml",
-        )
-        .unwrap();
-        assert_eq!(unfiltered.matches("<url>").count(), 4);
-
-        let filtered = render(
-            r#"
-            statisk.template("index.html"),
-            statisk.template("sitemap.xml"):filter(function(page)
-                return page.dir == "pages" and page.slug == nil
-            end)"#,
-            "sitemap.xml",
-        )
-        .unwrap();
-        assert_eq!(filtered.matches("<url>").count(), 2);
-        assert!(filtered.contains("www.example.org&#x2f;about&#x2f;"));
-        assert!(filtered.contains("www.example.org&#x2f;other&#x2f;"));
     }
 
     const EACH: &str = r#"
@@ -1106,43 +912,9 @@ mod tests {
     }
 
     #[test]
-    fn each_renders_a_template_once_per_output() {
-        let scratch = each_site();
-        let config = load_config(&scratch.root, EACH);
-        let templates = Templates::new(&config.config.templates).unwrap();
-        let mut site = Site::build(&config, BuildMode::Normal).unwrap();
-        assert_eq!(
-            out_paths(&site.pages),
-            paths(&[
-                "a/index.html",
-                "about/index.html",
-                "b/index.html",
-                "blog/2/index.html",
-                "blog/index.html",
-                "c/index.html",
-                "other/index.html",
-                "sitemap.xml",
-                "tags/rust/index.html",
-                "tags/static-sites/index.html",
-            ])
-        );
-        render_site(&config, &templates, BuildMode::Optimized, &mut site).unwrap();
-
-        let read = |path: &str| std::fs::read_to_string(config.config.out_dir.join(path)).unwrap();
-        assert_eq!(read("tags/rust/index.html"), "Tagged Rust|Rust|rust|A,B,");
-        assert_eq!(
-            read("tags/static-sites/index.html"),
-            "Tagged Static Sites|Static Sites|static-sites|A,"
-        );
-        assert_eq!(read("blog/index.html"), "Blog|1|C,B,");
-        assert_eq!(read("blog/2/index.html"), "Blog|2|A,");
-        assert!(read("sitemap.xml").contains("tags&#x2f;rust&#x2f;</loc>"));
-    }
-
-    #[test]
     fn each_outputs_follow_the_pages_in_dev() {
         let scratch = each_site();
-        let config = load_config(&scratch.root, EACH);
+        let config = scratch.config(EACH);
         let templates = Templates::new(&config.config.templates).unwrap();
         let mut site = Site::build(&config, BuildMode::Normal).unwrap();
         render_site(&config, &templates, BuildMode::Normal, &mut site).unwrap();
@@ -1209,7 +981,7 @@ mod tests {
         ] {
             let outputs =
                 format!(r#"statisk.template("tag.html"):each(function(pages) {each} end)"#);
-            let config = load_config(&scratch.root, &outputs);
+            let config = scratch.config(&outputs);
             let error = Site::build(&config, BuildMode::Normal).err().unwrap();
             assert!(format!("{error:#}").contains(expected), "{error:#}");
         }

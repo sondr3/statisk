@@ -1,0 +1,19 @@
++++
+title = "Tag"
+description = "Posts by tag"
++++
+
+{% extends "_base.html" %}
+
+{% block content %}
+<main class="main">
+    <section>
+        <h1 id="{{ tag | slug }}">{{ title }}</h1>
+        <ul>
+            {% for post in pages %}
+            <li><a href="/{{ post.url }}">{{ post.title }}</a></li>
+            {% endfor %}
+        </ul>
+    </section>
+</main>
+{% endblock %}

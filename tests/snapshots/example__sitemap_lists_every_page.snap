@@ -1,0 +1,48 @@
+---
+source: tests/example.rs
+expression: "build().read(\"sitemap.xml\")"
+---
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
+        xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;about&#x2f;</loc>
+    </url>
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;blog&#x2f;2&#x2f;</loc>
+    </url>
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;blog&#x2f;</loc>
+    </url>
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;hello-world&#x2f;</loc>
+    </url>
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;</loc>
+    </url>
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;notes&#x2f;</loc>
+    </url>
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;other&#x2f;</loc>
+    </url>
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;projects&#x2f;</loc>
+    </url>
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;statisk&#x2f;</loc>
+    </url>
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;tags&#x2f;rust&#x2f;</loc>
+    </url>
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;tags&#x2f;static-sites&#x2f;</loc>
+    </url>
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;typst-pages&#x2f;</loc>
+    </url>
+    <url>
+        <loc>https:&#x2f;&#x2f;www.example.org&#x2f;untagged&#x2f;</loc>
+    </url>
+</urlset>

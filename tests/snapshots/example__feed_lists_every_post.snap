@@ -1,0 +1,24 @@
+---
+source: tests/example.rs
+expression: "build().read(\"feeds/posts.xml\")"
+---
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+    <title>Example site</title>
+    <link href="https:&#x2f;&#x2f;www.example.org&#x2f;feeds&#x2f;posts.xml" rel="self"/>
+    <entry>
+        <title>Hello, world</title>
+        <link href="https:&#x2f;&#x2f;www.example.org&#x2f;hello-world&#x2f;"/>
+        <content type="html">&lt;p&gt;Part of Building statisk. Written for Example site.&lt;&#x2f;p&gt;&lt;p&gt;This site has 42 pages.&lt;&#x2f;p&gt;&lt;img src=&quot;data:image&#x2f;svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjQiPjxyZWN0IHdpZHRoPSI0IiBoZWlnaHQ9IjQiLz48L3N2Zz4K&quot; width=&quot;4&quot; height=&quot;4&quot; style=&quot;display: block&quot;&gt;</content>
+    </entry>
+    <entry>
+        <title>Typst pages</title>
+        <link href="https:&#x2f;&#x2f;www.example.org&#x2f;typst-pages&#x2f;"/>
+        <content type="html">&lt;p&gt;Example site has 2 links by Test User and this is a production build.&lt;&#x2f;p&gt;</content>
+    </entry>
+    <entry>
+        <title>Untagged</title>
+        <link href="https:&#x2f;&#x2f;www.example.org&#x2f;untagged&#x2f;"/>
+        <content type="html">&lt;p&gt;Nothing to see here.&lt;&#x2f;p&gt;</content>
+    </entry>
+</feed>

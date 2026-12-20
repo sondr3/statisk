@@ -65,10 +65,6 @@ githubactions.#Workflow & {
 					run:  "cargo nextest run"
 				},
 				{
-					name: "builds docs"
-					run:  "cargo run -- build example"
-				},
-				{
 					name: "Check workflows are up to date"
 					uses: "sondr3/execuetion@v0.2.1"
 					env: GITHUB_TOKEN: "${{ github.token }}"

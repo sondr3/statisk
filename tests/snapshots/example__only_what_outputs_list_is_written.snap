@@ -1,0 +1,25 @@
+---
+source: tests/example.rs
+expression: "build().written().join(\"\\n\")"
+---
+.well-known/security.txt
+404.html
+about/index.html
+blog/2/index.html
+blog/index.html
+feeds/posts.xml
+hello-world/index.html
+index.html
+meta/LICENSE.txt
+notes/index.html
+other/index.html
+print/styles.[hash].css
+projects/index.html
+robots.txt
+sitemap.xml
+statisk/index.html
+styles.[hash].css
+tags/rust/index.html
+tags/static-sites/index.html
+typst-pages/index.html
+untagged/index.html

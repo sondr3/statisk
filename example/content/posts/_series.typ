@@ -1,0 +1,1 @@
+#let series = "Building statisk"

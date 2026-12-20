@@ -59,9 +59,6 @@
         name: "test",
         run: "cargo nextest run",
       }, {
-        name: "builds docs",
-        run: "cargo run -- build example",
-      }, {
         name: "Check workflows are up to date",
         uses: "sondr3/execuetion@1d3679034dd20e32d6c27dd60ff4b38d953df709", # v0.2.1
         env: {

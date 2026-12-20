@@ -1,0 +1,16 @@
+{% extends "_base.html" %}
+
+{% block content %}
+<main class="main">
+    <article>
+        <h1>{{ title }}</h1>
+        {% if extra.date %}<time datetime="{{ extra.date }}">{{ extra.date }}</time>{% endif %}
+        {{ content }}
+        <ul class="tags">
+            {% for tag in extra.tags %}
+            <li><a href="/tags/{{ tag | slug }}/">{{ tag }}</a></li>
+            {% endfor %}
+        </ul>
+    </article>
+</main>
+{% endblock %}
