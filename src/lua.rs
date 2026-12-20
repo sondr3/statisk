@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result};
 use globset::{Glob, GlobMatcher, GlobSet, GlobSetBuilder};
 use mlua::prelude::{LuaError, LuaFunction, LuaResult, LuaUserDataMethods, LuaValue};
+use mlua::serde::SerializeOptions;
 use mlua::{AnyUserData, FromLua, IntoLua, Lua, LuaSerdeExt, MultiValue, Table, UserData, Value};
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -444,6 +445,21 @@ fn track_modules(lua: &Lua, package: &Table, root: &Path) -> LuaResult<()> {
 	searchers.set(2, tracked)
 }
 
+fn read_json(lua: &Lua, path: String) -> LuaResult<LuaValue> {
+	let file = lua.app_data_ref::<PathBuf>().context("no root set")?.join(&path);
+	if let Some(mut modules) = lua.app_data_mut::<Modules>() {
+		modules.0.push(file.clone());
+	}
+
+	let source = std::fs::read_to_string(&file)
+		.map_err(|err| LuaError::runtime(format!("statisk.json(\"{path}\") could not be read: {err}")))?;
+	let value: serde_json::Value = serde_json::from_str(&source)
+		.map_err(|err| LuaError::runtime(format!("statisk.json(\"{path}\") is not valid JSON: {err}")))?;
+
+	let options = SerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false);
+	lua.to_value_with(&value, options)
+}
+
 pub fn create_lua_context(root: &Path) -> LuaResult<Lua> {
 	let lua = Lua::new();
 	let package: Table = lua.globals().get("package")?;
@@ -462,6 +478,8 @@ pub fn create_lua_context(root: &Path) -> LuaResult<Lua> {
 		.set("template", lua.create_function(|_, glob: String| Ok(OutputBuilder::new(OutputKind::Template, glob)))?)?;
 
 	statisk_table.set("slug", lua.create_function(|_, input: String| Ok(slugify(&input)))?)?;
+
+	statisk_table.set("json", lua.create_function(read_json)?)?;
 
 	loaded.set("statisk", statisk_table)?;
 
@@ -548,6 +566,49 @@ mod tests {
 		] {
 			let slug: String = lua.load(format!(r#"return require("statisk").slug("{input}")"#)).eval().unwrap();
 			assert_eq!(slug, expected, "{input}");
+		}
+	}
+
+	#[test]
+	fn json_files_become_data_and_are_tracked() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path();
+		std::fs::create_dir(root.join("data")).unwrap();
+		std::fs::write(
+			root.join("data/cv.json"),
+			r#"{ "name": "Test", "jobs": [{ "end": null, "tags": [] }], "years": 3 }"#,
+		)
+		.unwrap();
+		std::fs::write(root.join("data/broken.json"), "{ nope").unwrap();
+
+		let load = |body: &str| -> mlua::Result<LuaStatisk> {
+			let lua = create_lua_context(root)?;
+			lua.load(format!(
+				r#"
+                local statisk = require("statisk")
+                return {{ site = {{ url = "https://www.example.org", title = "Example" }}, {body} }}"#
+			))
+			.eval()
+		};
+
+		let config = load(
+			r#"data = (function()
+                local cv = statisk.json("data/cv.json")
+                assert(cv.jobs[1]["end"] == nil)
+                assert(#cv.jobs == 1 and cv.years == 3)
+                return { cv = cv }
+            end)()"#,
+		)
+		.unwrap();
+		assert_eq!(config.data, serde_json::json!({ "cv": { "name": "Test", "jobs": [{ "tags": [] }], "years": 3 } }));
+		assert_eq!(config.modules, [root.join("data/cv.json")]);
+
+		for (path, expected) in [
+			("data/missing.json", r#"statisk.json("data/missing.json") could not be read"#),
+			("data/broken.json", r#"statisk.json("data/broken.json") is not valid JSON"#),
+		] {
+			let error = load(&format!(r#"data = statisk.json("{path}")"#)).unwrap_err();
+			assert!(error.to_string().contains(expected), "{error}");
 		}
 	}
 

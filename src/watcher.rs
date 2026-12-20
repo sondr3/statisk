@@ -83,12 +83,12 @@ pub fn classify(
 	}
 
 	let relative = path.strip_prefix(&config.root).ok()?;
-	if ignore.is_ignored(path) {
-		return None;
-	}
-
 	if relative == Path::new("statisk.lua") || modules.iter().any(|module| module == path) {
 		return Some(Change { path: relative.to_path_buf(), kind: ChangeKind::Config });
+	}
+
+	if ignore.is_ignored(path) {
+		return None;
 	}
 
 	let kind = hardcoded_kind(config, path)
@@ -304,6 +304,9 @@ mod tests {
 			("data/projects.lua", "return {}"),
 			("templates/nav.lua", "return {}"),
 			("data/unused.lua", "return {}"),
+			("generated/cv.json", "{}"),
+			("generated/unused.json", "{}"),
+			(".gitignore", "generated/\n"),
 		] {
 			std::fs::create_dir_all(root.join(module).parent().unwrap()).unwrap();
 			std::fs::write(root.join(module), body).unwrap();
@@ -319,6 +322,7 @@ mod tests {
                         links = require("links"),
                         projects = require("data.projects"),
                         nav = require("templates.nav"),
+                        cv = require("statisk").json("generated/cv.json"),
                     },
                 }"#,
 			)
@@ -331,12 +335,14 @@ mod tests {
 			("data/projects.lua", Some(ChangeKind::Config)),
 			("templates/nav.lua", Some(ChangeKind::Config)),
 			("data/unused.lua", None),
+			("generated/cv.json", Some(ChangeKind::Config)),
+			("generated/unused.json", None),
 		] {
 			let change = classify(&config.config, &ignore, &[], &config.modules, &root.join(path));
 			assert_eq!(change.map(|c| c.kind), expected, "{path}");
 		}
 
-		assert_eq!(module_directories(&config, &watch_roots(&config)), [root.join("data")]);
+		assert_eq!(module_directories(&config, &watch_roots(&config)), [root.join("data"), root.join("generated")]);
 	}
 
 	#[test]

@@ -176,9 +176,11 @@ return {
 ```
 
 `require` finds Lua files relative to the site root, so `data.projects` is
-`data/projects.lua`, which returns a table. In `statisk dev`, a change to a
-required file reloads the configuration. `data` can hold strings, numbers,
-booleans and tables, but not functions.
+`data/projects.lua`, which returns a table. `statisk.json("data/cv.json")`
+reads a JSON file, relative to the site root, as a table; `null` becomes
+`nil`. In `statisk dev`, a change to a required file or a file read with
+`statisk.json` reloads the configuration, even when the file is ignored.
+`data` can hold strings, numbers, booleans and tables, but not functions.
 
 ## Pages
 
