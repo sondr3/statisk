@@ -37,8 +37,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 	};
 
 	let out_path = PathBuf::from(out_dir);
-	let mut path = out_path.ancestors().nth(4).unwrap().to_owned();
-	path.push("assets");
+	let build_dir = out_path
+		.ancestors()
+		.find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+		.ok_or("could not find the build directory in OUT_DIR")?;
+	let path = build_dir
+		.parent()
+		.and_then(Path::parent)
+		.ok_or("could not find the target directory in OUT_DIR")?
+		.join("assets");
 	std::fs::create_dir_all(&path).unwrap();
 
 	build_shell_completion(&path)?;
