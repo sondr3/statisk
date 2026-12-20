@@ -5,7 +5,7 @@ use std::{
 };
 
 use ahash::{HashMap, HashSet};
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use minijinja::{Value, value::Serde};
 
 use crate::{
@@ -159,14 +159,32 @@ fn write_pages(
     Ok(uses_pages)
 }
 
+const LIVERELOAD_SCRIPT: &str = r#"<script src="/livereload.js"></script>"#;
+
+fn inject_livereload(mut html: String) -> String {
+    if html.contains("/livereload.js") {
+        return html;
+    }
+
+    match html.rfind("</body>") {
+        Some(index) => html.insert_str(index, LIVERELOAD_SCRIPT),
+        None => html.push_str(LIVERELOAD_SCRIPT),
+    }
+    html
+}
+
 fn write_page(pass: &RenderPass, page: &Content) -> Result<bool> {
-    let rendered = page.render(pass)?;
+    let rendered = page.render(pass).with_context(|| {
+        let root = &pass.config.config.root;
+        let source = page.source.strip_prefix(root).unwrap_or(&page.source);
+        format!("failed to render {}", source.display())
+    })?;
+    let is_html = matches!(page.kind, ContentType::HTML | ContentType::Typst);
     write_file(
         &pass.config.config.out_dir.join(&page.out_path),
-        match (pass.mode, page.kind) {
-            (BuildMode::Optimized, ContentType::HTML | ContentType::Typst) => {
-                minify::html(&rendered.output)
-            }
+        match pass.mode {
+            BuildMode::Optimized if is_html => minify::html(&rendered.output),
+            BuildMode::Normal if is_html => inject_livereload(rendered.output).into(),
             _ => rendered.output.into(),
         },
     )?;
@@ -196,4 +214,24 @@ fn create_dest(out: &Path) -> Result<()> {
     std::fs::create_dir_all(out)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inject_livereload;
+
+    #[test]
+    fn livereload_is_injected_once_before_the_closing_body() {
+        let script = r#"<script src="/livereload.js"></script>"#;
+        for (html, expected) in [
+            ("<body>hi</body>", format!("<body>hi{script}</body>")),
+            ("hi", format!("hi{script}")),
+            (
+                &format!("<head>{script}</head>"),
+                format!("<head>{script}</head>"),
+            ),
+        ] {
+            assert_eq!(inject_livereload(html.to_string()), expected);
+        }
+    }
 }

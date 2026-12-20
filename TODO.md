@@ -60,24 +60,24 @@ the minijinja and `ignore` sources; the binary was not run.
 
 ## Ergonomics
 
-- [ ] **Server:** the port is hardcoded to 3000 in both `server.rs` and
-      `livereload.js`. Add `--port`/`--open` and derive the WebSocket URL from
-      `location.host`.
-- [ ] **Livereload:** inject the script automatically instead of requiring the
-      `is_dev` block in the template. Push build errors over the socket as an
-      overlay; the `shutdown` message is handled in JS but never sent.
-- [ ] **Error messages:** "Could not render", "Could not find template" and
-      "Missing frontmatter in content" carry no file name. Typst errors are
-      `{:?}` dumps without line or span, and warnings go to `eprintln!` instead
-      of `tracing`.
-- [ ] **`serve`:** it doesn't build and doesn't serve the precompressed files,
-      though `ServeDir` supports `precompressed_br/gzip/zstd`.
-- [ ] **Docs:** the README has no usage section, so the Lua API, frontmatter
-      fields, `[page].html` layouts and `_` partials are only discoverable from
-      source.
-- [ ] **Dead code:** `_from_path`, `_filename`, `_extension`, `_deserialize`,
-      `Template`'s wrapper struct, the unused `ValueEnum` on `BuildMode`, and
-      the duplicated bodies of `typst_frontmatter` and `render_typst`.
+- [x] **Server:** `--port` and `--open` are global flags, and the livereload
+      script takes the WebSocket address from `location`.
+- [x] **Livereload:** the script is injected into every HTML page in dev
+      unless the page already loads it. Build errors are shown as an overlay,
+      also for a browser that connects while the build is broken, and the page
+      reloads when the server comes back. The unused `shutdown` message is
+      gone.
+- [x] **Error messages:** load and render errors name the source file, a
+      missing layout names the layout, and Typst diagnostics are printed as
+      `file:line:column: message` with their hints. Typst warnings go through
+      `tracing`.
+- [x] **`serve`:** it now makes a production build first and serves the
+      precompressed files.
+- [x] **Docs:** the README has a usage section covering the commands, layout,
+      `statisk.lua`, pages and template variables.
+- [x] **Dead code:** removed `_filename`, `_extension`, `_deserialize`,
+      `Site::new`, `ValueEnum` and `Display` on `BuildMode`. `Template` now
+      carries the template name, so it stays.
 
 ## Missing features
 

@@ -1,5 +1,4 @@
-#[derive(Debug, Copy, Clone)]
-pub enum Event {
-    Reload,
-    // Shutdown
+#[derive(Debug, Clone, Default)]
+pub struct Status {
+    pub error: Option<String>,
 }

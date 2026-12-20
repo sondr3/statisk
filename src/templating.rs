@@ -1,4 +1,5 @@
 use std::{
+    fmt,
     fs::read_to_string,
     path::Path,
     sync::{
@@ -58,6 +59,15 @@ pub struct Template {
 
 #[derive(Debug, Eq, PartialEq, Hash)]
 pub struct TemplatePath(pub Option<String>, pub String);
+
+impl fmt::Display for TemplatePath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Some(dir) => write!(f, "{dir}/[{}].html", self.1),
+            None => write!(f, "[{}].html", self.1),
+        }
+    }
+}
 
 pub struct Templates {
     pub environment: Environment<'static>,
@@ -170,7 +180,7 @@ impl Templates {
         let template = self
             .templates
             .get(path)
-            .ok_or_else(|| anyhow!("Could not find template"))?;
+            .ok_or_else(|| anyhow!("could not find the layout {path}"))?;
 
         self.render_named(&template.name, &template.content, context)
     }

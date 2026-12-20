@@ -6,8 +6,8 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use typst::{
-    Feature, Features, Library, LibraryExt, World,
-    diag::{FileError, FileResult, Warned},
+    Feature, Features, Library, LibraryExt, World, WorldExt,
+    diag::{FileError, FileResult, SourceDiagnostic, Warned},
     foundations::{Bytes, Datetime, Duration, Label, Selector, Value},
     introspection::{Introspector, MetadataElem},
     syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot},
@@ -139,17 +139,49 @@ fn sibling_partials(source: &Path) -> Result<HashMap<FileId, FileEntry>> {
     Ok(files)
 }
 
+fn describe(world: &TypstContext, source: &Path, diagnostic: &SourceDiagnostic) -> String {
+    let location = diagnostic.span.id().and_then(|id| {
+        let range = world.range(diagnostic.span)?;
+        let (line, column) = world
+            .source(id)
+            .ok()?
+            .lines()
+            .byte_to_line_column(range.start)?;
+        let file = if id == world.main() {
+            source.file_name()?.to_string_lossy().to_string()
+        } else {
+            id.vpath().get_without_slash().to_string()
+        };
+        Some(format!("{file}:{}:{}: ", line + 1, column + 1))
+    });
+
+    let mut description = format!("{}{}", location.unwrap_or_default(), diagnostic.message);
+    for hint in &diagnostic.hints {
+        description.push_str("\n  hint: ");
+        description.push_str(&hint.v);
+    }
+    description
+}
+
+fn describe_all(world: &TypstContext, source: &Path, diagnostics: &[SourceDiagnostic]) -> String {
+    let descriptions: Vec<String> = diagnostics
+        .iter()
+        .map(|diagnostic| describe(world, source, diagnostic))
+        .collect();
+    descriptions.join("\n")
+}
+
 pub fn compile_typst(input: &str, source: &Path) -> Result<TypstPage> {
     let world = TypstContext::new(input, sibling_partials(source)?);
     let Warned { output, warnings } = typst::compile::<HtmlDocument>(&world);
 
     for warning in warnings {
         if !warning.message.contains("html export") {
-            eprintln!("Warning: {warning:?}");
+            tracing::warn!("{}", describe(&world, source, &warning));
         }
     }
 
-    let doc = output.map_err(|errs| anyhow!("failed to compile Typst document: {errs:?}"))?;
+    let doc = output.map_err(|errs| anyhow!("{}", describe_all(&world, source, &errs)))?;
 
     let label = Label::new(PicoStr::intern("frontmatter"))
         .ok_or_else(|| anyhow!("could not intern frontmatter label"))?;
@@ -163,7 +195,7 @@ pub fn compile_typst(input: &str, source: &Path) -> Result<TypstPage> {
         .clone();
 
     let result = typst_html::html(&doc, &HtmlOptions::default())
-        .map_err(|errs| anyhow!("failed to render Typst document: {errs:?}"))?;
+        .map_err(|errs| anyhow!("{}", describe_all(&world, source, &errs)))?;
 
     let start = result
         .find("<body>")
@@ -176,4 +208,20 @@ pub fn compile_typst(input: &str, source: &Path) -> Result<TypstPage> {
         frontmatter,
         html: result[start + 6..end].to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::compile_typst;
+
+    #[test]
+    fn errors_name_the_file_line_and_column() {
+        let source = "#metadata((title: \"A\")) <frontmatter>\n\n#missing";
+        let error = compile_typst(source, Path::new("/site/content/pages/a.typ"))
+            .err()
+            .unwrap();
+        assert_eq!(error.to_string(), "a.typ:3:2: unknown variable: missing");
+    }
 }

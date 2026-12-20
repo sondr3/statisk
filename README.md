@@ -18,6 +18,7 @@
 
 - [What and why](#what-and-why)
 - [Installation](#installation)
+- [Usage](#usage)
 - [License](#license)
 
 </details>
@@ -32,6 +33,117 @@ generator. This one is mine, and mine only.
 1. `cargo install statisk`
 2. ???
 3. Profit
+
+# Usage
+
+```sh
+statisk [dir]          # same as `statisk dev`
+statisk dev [dir]      # build, serve on http://localhost:3000 and rebuild on changes
+statisk build [dir]    # production build: minified, hashed assets, .gz/.br/.zst
+statisk serve [dir]    # production build, then serve it
+statisk completion fish
+```
+
+`--port` changes the port, `--open` opens the site in the browser and
+`--verbose` logs what each rebuild does. In `dev` the livereload script is
+added to every HTML page, and a failed build shows its error in the browser.
+
+## Project layout
+
+```
+statisk.lua     configuration
+content/        Typst pages
+templates/      pages, layouts and partials
+css/            stylesheets, bundled with lightningcss
+js/             scripts
+public/         files copied as they are
+_dist/          the built site
+```
+
+Files matched by `.gitignore` or `.statiskignore` are skipped. In `css/`, files
+starting with `_` are only meant to be `@import`ed and are not built on their
+own.
+
+## Configuration
+
+`statisk.lua` returns a table:
+
+```lua
+local statisk = require("statisk")
+
+return {
+    site = { url = "https://www.example.org", title = "Example site" },
+    author = { name = "Test User" },
+    config = { out_dir = "_dist" },
+    outputs = {
+        statisk.copy("public/**"),
+        statisk.template("index.html"),
+        statisk.template("404.html"),
+        statisk.template("sitemap.xml"):filter(function(page)
+            return page.kind ~= "XML"
+        end),
+    },
+}
+```
+
+`config` can also set `templates`, `public`, `css`, `js` and `content`. Only
+what `outputs` lists is written:
+
+- `statisk.copy(glob)` copies files, relative to the site root. A file lands
+  relative to the literal start of the glob, so `public/robots.txt` becomes
+  `/robots.txt`. `:out("dir")` puts the files under `dir` instead.
+- `statisk.template(glob)` builds templates, relative to `templates/`.
+  `:out("path")` overrides where a single template is written.
+- `:watch(glob)` re-renders a template when matching files change.
+- `:filter(function(page) ... end)` selects which pages the template sees in
+  `pages`.
+
+## Pages
+
+A template in `templates/` starts with TOML frontmatter:
+
+```html
++++
+title = "Home"
+description = "Welcome"
++++
+
+{% extends "_base.html" %}
+```
+
+The fields are `title` (required), `subtitle`, `description`, `slug`, `layout`,
+`last_modified` and `created`. XML templates may leave the frontmatter out.
+
+A Typst file in `content/` declares the same fields as metadata, and can import
+`_*.typ` files from its own directory:
+
+```typ
+#metadata((title: "About", description: "About me")) <frontmatter>
+
+== Hello, world!
+```
+
+`content/pages/about.typ` is written to `/about/` (or `/<slug>/`) and rendered
+through the layout `templates/pages/[page].html`. Setting `layout = "post"`
+uses `templates/[post].html` instead. Two pages that would be written to the
+same path are an error.
+
+Templates whose name starts with `_` are partials for `extends` and `include`.
+
+## Templates
+
+Templates are [MiniJinja](https://docs.rs/minijinja). Values are escaped in
+HTML and XML templates; use `|safe` for trusted HTML.
+
+| Name | Value |
+| --- | --- |
+| `title`, `subtitle`, `description`, `slug`, `last_modified`, `created` | the page's frontmatter |
+| `content` | the rendered Typst document, in a layout |
+| `canonical_url` | the page's absolute URL |
+| `pages` | every page: its frontmatter plus `url`, `canonical_url`, `out_path`, `dir` and `kind` |
+| `config` | `site`, `author` and `config` from `statisk.lua` |
+| `is_dev` | true in `statisk dev` |
+| `get_asset('styles.css')` | the built path of an asset, hashed in production |
 
 # LICENSE
 

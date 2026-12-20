@@ -9,6 +9,12 @@ use clap_complete::{Generator, Shell, generate};
 pub struct Options {
     #[arg(long, short, global = true)]
     pub verbose: bool,
+    /// Port to serve the site on
+    #[arg(long, short, global = true, default_value_t = 3000)]
+    pub port: u16,
+    /// Open the site in the browser once it is being served
+    #[arg(long, short, global = true)]
+    pub open: bool,
     /// Directory to run in
     #[arg(value_hint = ValueHint::DirPath, value_name = "dir", global = true)]
     pub dir: Option<PathBuf>,
@@ -19,11 +25,11 @@ pub struct Options {
 
 #[derive(Subcommand, Debug)]
 pub enum Cmds {
-    /// start the dev loop
+    /// Build, serve and rebuild on changes
     Dev,
-    /// build for production
+    /// Build for production
     Build,
-    /// start a local server
+    /// Build for production and serve the result
     Serve,
     /// Print completions
     Completion {

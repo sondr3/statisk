@@ -16,7 +16,7 @@ mod typst;
 mod utils;
 mod watcher;
 
-use std::{env::current_dir, path::Path, time::Instant};
+use std::{env::current_dir, path::Path, process::Command, time::Instant};
 
 use anyhow::Result;
 use clap::{CommandFactory, Parser};
@@ -24,7 +24,7 @@ use mlua::Lua;
 use notify::RecommendedWatcher;
 use notify_debouncer_full::{Debouncer, RecommendedCache};
 use time::UtcOffset;
-use tokio::sync::{broadcast, mpsc::Receiver};
+use tokio::sync::{mpsc::Receiver, watch};
 use tracing_subscriber::{
     EnvFilter, fmt::time::OffsetTime, layer::SubscriberExt, util::SubscriberInitExt,
 };
@@ -32,7 +32,7 @@ use tracing_subscriber::{
 use crate::{
     build_mode::BuildMode,
     cli::{Cmds, Options, print_completion},
-    events::Event,
+    events::Status,
     lua::{LuaStatisk, create_lua_context},
     render::{render_rebuild, render_site},
     site::{Render, Site},
@@ -89,6 +89,22 @@ fn reload(root: &Path, mode: BuildMode) -> Result<Reloaded> {
     })
 }
 
+fn open_browser(url: &str) {
+    let mut command = if cfg!(target_os = "macos") {
+        Command::new("open")
+    } else if cfg!(target_os = "windows") {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "start", ""]);
+        command
+    } else {
+        Command::new("xdg-open")
+    };
+
+    if let Err(err) = command.arg(url).spawn() {
+        tracing::warn!("could not open {url} in a browser: {err}");
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let opts = Options::parse();
@@ -125,109 +141,106 @@ async fn main() -> Result<()> {
     let mut config = LuaStatisk::load(&lua, &root)?;
 
     match opts.cmd {
-        None | Some(Cmds::Dev) => {
-            tracing::info!("dev mode engaged...");
-        }
-        Some(Cmds::Build) => {
-            tracing::info!("building for production...");
-        }
-        Some(Cmds::Serve) => {
-            tracing::info!("serving locally...");
-        }
+        None | Some(Cmds::Dev) => tracing::info!("dev mode engaged..."),
+        Some(Cmds::Build | Cmds::Serve) => tracing::info!("building for production..."),
         Some(Cmds::Completion { .. }) => unreachable!(),
     }
 
     let now = Instant::now();
 
-    let (tx, _) = broadcast::channel::<Event>(16);
-    let templates = Templates::new(&config.config.templates)?;
-    let mut site = Site::new();
+    let (tx, _) = watch::channel(Status::default());
+    let mut templates = Templates::new(&config.config.templates)?;
+    let mut site = Site::build(&config, mode)?;
+    render_site(&config, &templates, mode, &mut site)?;
+    tracing::info!(
+        "Built {} pages in {:?}ms",
+        site.pages.len(),
+        now.elapsed().as_millis()
+    );
 
-    if matches!(opts.cmd, None | Some(Cmds::Dev | Cmds::Build)) {
-        site = Site::build(&config, mode)?;
-        render_site(&config, &templates, mode, &mut site)?;
-
-        let done = now.elapsed();
+    if mode == BuildMode::Optimized {
+        let now = Instant::now();
+        compress::folder(&config.config.out_dir)?;
         tracing::info!(
-            "Built {} pages in {:?}ms",
-            site.pages.len(),
-            done.as_millis()
+            "Finished compressing output in {:?}ms",
+            now.elapsed().as_millis()
         );
     }
 
-    match opts.cmd {
-        None | Some(Cmds::Dev) => {
-            let out_dir = config.config.out_dir.clone();
-            let mut watch = watcher(&config)?;
+    if matches!(opts.cmd, Some(Cmds::Build)) {
+        return Ok(());
+    }
 
-            let mut templates = templates;
+    let out_dir = config.config.out_dir.clone();
+    let listener = server::bind(opts.port).await?;
+    let url = format!("http://localhost:{}/", opts.port);
+    tracing::info!("serving site at {url}...");
+    if opts.open {
+        open_browser(&url);
+    }
 
-            tracing::info!("serving site at http://localhost:3000/...");
-            let sender = tx.clone();
-            let served = out_dir.clone();
-            let mut server = tokio::spawn(async move { server::create(&served, sender).await });
+    if matches!(opts.cmd, Some(Cmds::Serve)) {
+        return server::serve(listener, &out_dir, tx, true).await;
+    }
 
-            loop {
-                let changeset = tokio::select! {
-                    res = &mut server => return res?,
-                    changeset = watch.1.recv() => match changeset {
-                        Some(changeset) => changeset,
-                        None => break,
-                    },
-                };
+    let mut watch = watcher(&config)?;
+    let sender = tx.clone();
+    let served = out_dir.clone();
+    let mut server =
+        tokio::spawn(async move { server::serve(listener, &served, sender, false).await });
 
-                if changeset.0.is_empty() {
-                    continue;
+    loop {
+        let changeset = tokio::select! {
+            res = &mut server => return res?,
+            changeset = watch.1.recv() => match changeset {
+                Some(changeset) => changeset,
+                None => break,
+            },
+        };
+
+        if changeset.0.is_empty() {
+            continue;
+        }
+
+        if changeset.has(ChangeKind::Config) {
+            tracing::info!("Configuration changed, reloading...");
+            match reload(&root, mode) {
+                Ok(next) => {
+                    if next.config.config.out_dir != out_dir {
+                        tracing::warn!(
+                            "out_dir changed, restart statisk to serve the new directory"
+                        );
+                    }
+                    watch = next.watch;
+                    config = next.config;
+                    drop(std::mem::replace(&mut lua, next.lua));
+                    templates = next.templates;
+                    site = next.site;
+                    tx.send_replace(Status::default());
                 }
-
-                if changeset.has(ChangeKind::Config) {
-                    tracing::info!("Configuration changed, reloading...");
-                    match reload(&root, mode) {
-                        Ok(next) => {
-                            if next.config.config.out_dir != out_dir {
-                                tracing::warn!(
-                                    "out_dir changed, restart statisk to serve the new directory"
-                                );
-                            }
-                            watch = next.watch;
-                            config = next.config;
-                            drop(std::mem::replace(&mut lua, next.lua));
-                            templates = next.templates;
-                            site = next.site;
-                            let _ = tx.send(Event::Reload);
-                        }
-                        Err(err) => {
-                            tracing::error!("failed to reload configuration: {err:?}");
-                        }
-                    }
-                    continue;
-                }
-
-                tracing::info!("Rebuilding...");
-                match rebuild_and_render(&config, &mut templates, mode, &mut site, &changeset) {
-                    Ok(next) => {
-                        let _ = tx.send(Event::Reload);
-                        site = next;
-                    }
-                    Err(err) => {
-                        tracing::error!("build failed: {err:?}");
-                    }
+                Err(err) => {
+                    tracing::error!("failed to reload configuration: {err:?}");
+                    tx.send_replace(Status {
+                        error: Some(format!("{err:?}")),
+                    });
                 }
             }
+            continue;
         }
-        Some(Cmds::Build) => {
-            let now = Instant::now();
 
-            compress::folder(&config.config.out_dir)?;
-
-            let done = now.elapsed();
-            tracing::info!("Finished compressing output in {:?}ms", done.as_millis());
+        tracing::info!("Rebuilding...");
+        match rebuild_and_render(&config, &mut templates, mode, &mut site, &changeset) {
+            Ok(next) => {
+                site = next;
+                tx.send_replace(Status::default());
+            }
+            Err(err) => {
+                tracing::error!("build failed: {err:?}");
+                tx.send_replace(Status {
+                    error: Some(format!("{err:?}")),
+                });
+            }
         }
-        Some(Cmds::Serve) => {
-            tracing::info!("serving site at http://localhost:3000/...");
-            server::create(&config.config.out_dir, tx).await?;
-        }
-        Some(Cmds::Completion { .. }) => unreachable!(),
     }
 
     Ok(())

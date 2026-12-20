@@ -3,7 +3,7 @@ use std::{
     sync::atomic::Ordering,
 };
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use jiff::civil::Date;
 use minijinja::{
     context,
@@ -34,7 +34,7 @@ pub enum ContentType {
 impl ContentType {
     pub fn from_ext(path: &Path) -> Result<Self> {
         match path.extension() {
-            None => bail!("No extension for content type"),
+            None => bail!("no file extension to tell the content type from"),
             Some(kind) => match kind.to_string_lossy().to_string().as_ref() {
                 "xml" | "xsl" => Ok(ContentType::XML),
                 "html" => Ok(ContentType::HTML),
@@ -103,7 +103,12 @@ impl Content {
         })
     }
 
-    pub fn from_path(path: &Path, root: &Path, kind: ContentType) -> Result<Self> {
+    pub fn from_path(path: &Path, root: &Path) -> Result<Self> {
+        Self::load(path, root).with_context(|| format!("failed to load {}", path.display()))
+    }
+
+    fn load(path: &Path, root: &Path) -> Result<Self> {
+        let kind = ContentType::from_ext(path)?;
         let file = std::fs::read_to_string(path)?;
         let stem = path.file_stem().unwrap().to_string_lossy();
         let stem = stem.as_ref();
@@ -118,7 +123,7 @@ impl Content {
             let frontmatter = match (kind, frontmatter) {
                 (ContentType::XML, None) => Frontmatter::empty(),
                 (_, Some(fm)) => Frontmatter::deserialize(&fm)?,
-                _ => bail!("Missing frontmatter in content"),
+                _ => bail!("missing frontmatter, expected a +++ block at the top"),
             };
             (frontmatter, body)
         };
@@ -180,13 +185,6 @@ impl Content {
             output,
             uses_pages: used.load(Ordering::Relaxed),
         })
-    }
-
-    pub fn _filename(&self) -> String {
-        self.source.file_name().map_or_else(
-            || panic!("No filename found"),
-            |name| name.to_string_lossy().to_string(),
-        )
     }
 
     pub fn context(&self, config: &LuaStatisk) -> Result<Value> {

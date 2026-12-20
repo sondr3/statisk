@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 use crate::{
     asset::{Asset, PublicFile, is_buildable_css_file, is_js},
     build_mode::BuildMode,
-    content::{Content, ContentType, PageSummary},
+    content::{Content, PageSummary},
     ignorer::StatiskIgnore,
     lua::{LuaConfig, LuaStatisk, OutputId},
     templating::{is_page, is_partial},
@@ -35,15 +35,6 @@ pub struct Site {
 }
 
 impl Site {
-    pub fn new() -> Self {
-        Self {
-            assets: vec![],
-            pages: vec![],
-            public_files: vec![],
-            uses_pages: None,
-        }
-    }
-
     pub fn build(config: &LuaStatisk, mode: BuildMode) -> Result<Self> {
         let paths = &config.config;
         let pages = collect_all_pages(config)?;
@@ -107,7 +98,7 @@ impl Site {
             changed_content
                 .iter()
                 .filter(|p| p.is_file())
-                .map(|p| Content::from_path(p, &paths.content, ContentType::from_ext(p)?))
+                .map(|p| Content::from_path(p, &paths.content))
                 .collect::<Result<Vec<_>>>()?
         };
         if !dirty.is_empty() {
@@ -255,7 +246,7 @@ fn collect_js(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
 pub fn collect_content(paths: &LuaConfig) -> Result<Vec<Content>> {
     source_files(&paths.content)
         .filter(|f| !is_partial(f))
-        .map(|f| Content::from_path(&f, &paths.content, ContentType::from_ext(&f)?))
+        .map(|f| Content::from_path(&f, &paths.content))
         .collect()
 }
 
@@ -283,7 +274,7 @@ fn collect_pages_where(
             continue;
         }
 
-        let mut page = Content::from_path(&file, &paths.templates, ContentType::from_ext(&file)?)?;
+        let mut page = Content::from_path(&file, &paths.templates)?;
         if let Some(out) = &output.out {
             if let Some(previous) = explicit_outs.insert(out, relative.to_path_buf()) {
                 bail!(

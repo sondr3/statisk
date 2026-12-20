@@ -80,11 +80,6 @@ pub fn digest_filename(filename: &Path, content: &str) -> PathBuf {
     append_extension(&path, extension)
 }
 
-pub fn _extension(path: &Path) -> String {
-    path.extension()
-        .map_or_default(|p| p.to_string_lossy().to_string())
-}
-
 pub mod toml_date_jiff_serde {
     use jiff::civil::Date;
     use serde::{self, Deserialize, Deserializer, Serializer};
@@ -116,23 +111,6 @@ pub mod toml_date_jiff_serde {
         match date {
             None => serializer.serialize_none(),
             Some(date) => serializer.serialize_str(&date.to_string()),
-        }
-    }
-}
-
-pub mod toml_date_deserializer {
-    use jiff::civil::Date;
-    use serde::{self, Deserializer};
-
-    use super::toml_date_jiff_serde;
-
-    pub fn _deserialize<'de, D>(deserializer: D) -> Result<Date, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        match toml_date_jiff_serde::deserialize(deserializer) {
-            Ok(None) | Err(_) => Err(serde::de::Error::custom("missing date")),
-            Ok(Some(date)) => Ok(date),
         }
     }
 }
