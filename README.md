@@ -100,7 +100,8 @@ what `outputs` lists is written:
 - `:each(function(pages) ... end)` renders a template once per output the
   function returns, for tag pages and pagination.
 
-`:each` gets the pages the template sees and returns a list of outputs:
+`:each` gets the pages the template sees, sorted by output path, and returns a
+list of outputs:
 
 ```lua
 statisk.template("tag.html"):each(function(pages)
@@ -193,6 +194,10 @@ A Typst file in `content/` declares the same fields as metadata:
 through the layout `templates/pages/[page].html`. Setting `layout = "post"`
 uses `templates/[post].html` instead. Two pages that would be written to the
 same path are an error.
+
+`created` and `last_modified` take a date string or a Typst `datetime`:
+`created: "2026-01-05"` or `created: datetime(year: 2026, month: 1, day: 5)`.
+A `datetime` in `extra` reaches templates as a string like `2026-01-05`.
 
 A Typst page can use any file in `content/`, by a path relative to itself or
 from the content directory with a leading `/`:

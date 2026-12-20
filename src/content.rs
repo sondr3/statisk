@@ -3,7 +3,7 @@ use std::{
     sync::atomic::Ordering,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, anyhow, bail};
 use jiff::civil::Date;
 use minijinja::{
     context,
@@ -115,7 +115,8 @@ impl Content {
     }
 
     pub fn from_path(path: &Path, root: &Path, inputs: &TypstInputs) -> Result<Self> {
-        Self::load(path, root, inputs).with_context(|| format!("failed to load {}", path.display()))
+        Self::load(path, root, inputs)
+            .map_err(|err| anyhow!("failed to load {}: {err:#}", path.display()))
     }
 
     fn load(path: &Path, root: &Path, inputs: &TypstInputs) -> Result<Self> {
@@ -127,7 +128,7 @@ impl Content {
         let (frontmatter, body): (Frontmatter, String) = if kind == ContentType::Typst {
             let page = compile_typst(&file, path, root, inputs)?;
             let json = serde_json::to_value(page.frontmatter)?;
-            let fm: Frontmatter = serde_json::from_value(json)?;
+            let fm = Frontmatter::from_json(json)?;
             (fm, page.html)
         } else {
             let (frontmatter, body) = split_frontmatter(&file);

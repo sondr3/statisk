@@ -26,7 +26,7 @@ end
 
 local function newest_first(pages)
     table.sort(pages, function(a, b)
-        return (a.extra.date or "") > (b.extra.date or "")
+        return (a.created or "") > (b.created or "")
     end)
     return pages
 end

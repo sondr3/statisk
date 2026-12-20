@@ -35,14 +35,13 @@ the minijinja and `ignore` sources; the binary was not run.
       `content` is marked safe.
 - [x] **`statisk.lua` is not watched.** A change reloads the config, templates,
       site and watcher. A changed `out_dir` still needs a restart to be served.
-- [ ] **Typst pages cannot set `created` or `last_modified`.** The fields only
-      deserialize from a TOML datetime, so both `"2026-01-05"` and
-      `datetime(year: 2026, month: 1, day: 5)` in Typst frontmatter fail with
-      "expected a TOML datetime". The example posts use `extra.date` instead.
-- [ ] **`:each` gets pages in directory-walk order.** `expand` in
-      `src/site.rs` calls the Lua function before `sort_pages`, so the order
-      of `pages` depends on the file system and can differ between macOS and
-      Linux. The example config sorts the posts itself.
+- [x] **Typst pages cannot set `created` or `last_modified`.** Both fields
+      take a date string like `"2026-01-05"` or a Typst `datetime`, and a
+      `datetime` anywhere in the frontmatter reaches templates as an ISO 8601
+      string. The example posts set `created`.
+- [x] **`:each` gets pages in directory-walk order.** `expand` sorts the pages
+      by output path before it calls the Lua function, so `pages` has the same
+      order on every file system.
 
 ## Performance
 

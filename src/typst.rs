@@ -211,6 +211,7 @@ pub fn compile_typst(
         .ok_or_else(|| anyhow!("not a metadata element"))?
         .value
         .clone();
+    let frontmatter = plain_dates(frontmatter);
 
     let result = typst_html::html(&doc, &HtmlOptions::default())
         .map_err(|errs| anyhow!("{}", describe_all(&world, source, &errs)))?;
@@ -226,6 +227,43 @@ pub fn compile_typst(
         frontmatter,
         html: result[start + 6..end].to_string(),
     })
+}
+
+fn plain_dates(value: Value) -> Value {
+    match value {
+        Value::Datetime(datetime) => Value::Str(iso_8601(&datetime).into()),
+        Value::Array(array) => Value::Array(array.into_iter().map(plain_dates).collect()),
+        Value::Dict(dict) => Value::Dict(
+            dict.into_iter()
+                .map(|(key, value)| (key, plain_dates(value)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+fn iso_8601(datetime: &Datetime) -> String {
+    let date = datetime.year().map(|year| {
+        format!(
+            "{year:04}-{:02}-{:02}",
+            datetime.month().unwrap_or(1),
+            datetime.day().unwrap_or(1)
+        )
+    });
+    let time = datetime.hour().map(|hour| {
+        format!(
+            "{hour:02}:{:02}:{:02}",
+            datetime.minute().unwrap_or(0),
+            datetime.second().unwrap_or(0)
+        )
+    });
+
+    match (date, time) {
+        (Some(date), Some(time)) => format!("{date}T{time}"),
+        (Some(date), None) => date,
+        (None, Some(time)) => time,
+        (None, None) => String::new(),
+    }
 }
 
 #[cfg(test)]

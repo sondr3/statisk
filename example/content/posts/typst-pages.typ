@@ -1,7 +1,9 @@
 #metadata((
   title: "Typst pages",
   description: "Writing pages in Typst",
-  extra: (date: "2026-02-10", tags: ("Rust",)),
+  created: datetime(year: 2026, month: 2, day: 10),
+  last_modified: datetime(year: 2026, month: 2, day: 12),
+  extra: (tags: ("Rust",)),
 )) <frontmatter>
 
 #let inputs = sys.inputs

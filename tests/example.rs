@@ -262,10 +262,31 @@ fn extra_reaches_templates_and_filters() {
     );
     assert_in_order(&site.read("statisk/index.html"), &["Written in Rust"]);
     assert_in_order(&site.read("notes/index.html"), &["Written in Lua"]);
+}
+
+#[test]
+fn dates_reach_templates() {
+    let site = build();
     assert_in_order(
         &site.read("typst-pages/index.html"),
         &["datetime=2026-02-10", "2026-02-10"],
     );
+    assert_in_order(
+        &site.read("hello-world/index.html"),
+        &["datetime=2026-01-05", "2026-01-05"],
+    );
+
+    let sitemap = site.read("sitemap.xml");
+    assert_in_order(
+        &sitemap,
+        &[
+            "projects&#x2f;</loc>",
+            "<lastmod>2026-04-01</lastmod>",
+            "typst-pages&#x2f;</loc>",
+            "<lastmod>2026-02-12</lastmod>",
+        ],
+    );
+    assert_eq!(sitemap.matches("<lastmod>").count(), 2);
 }
 
 #[test]

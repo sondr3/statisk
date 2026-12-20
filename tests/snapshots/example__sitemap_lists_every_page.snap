@@ -29,7 +29,7 @@ expression: "build().read(\"sitemap.xml\")"
     </url>
     <url>
         <loc>https:&#x2f;&#x2f;www.example.org&#x2f;projects&#x2f;</loc>
-    </url>
+<lastmod>2026-04-01</lastmod>    </url>
     <url>
         <loc>https:&#x2f;&#x2f;www.example.org&#x2f;statisk&#x2f;</loc>
     </url>
@@ -41,7 +41,7 @@ expression: "build().read(\"sitemap.xml\")"
     </url>
     <url>
         <loc>https:&#x2f;&#x2f;www.example.org&#x2f;typst-pages&#x2f;</loc>
-    </url>
+<lastmod>2026-02-12</lastmod>    </url>
     <url>
         <loc>https:&#x2f;&#x2f;www.example.org&#x2f;untagged&#x2f;</loc>
     </url>

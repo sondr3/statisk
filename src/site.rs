@@ -264,6 +264,7 @@ fn expand(
     fanouts: &[Content],
 ) -> Result<Vec<Content>> {
     let root = &config.config.root;
+    sort_pages(&mut pages);
     let summaries = summaries(&pages, config)?;
     let mut generated = Vec::new();
 
@@ -963,6 +964,60 @@ mod tests {
         let (_, _, stale) = rebuild(&site, "content/posts/c.typ", ChangeKind::Content);
         assert_eq!(stale, paths(&["tags/new/index.html"]));
         assert!(!exists("tags/new/index.html"));
+    }
+
+    #[test]
+    fn each_gets_pages_sorted_by_out_path() {
+        let scratch = each_site();
+        scratch.write(
+            "templates/order.html",
+            "+++\ntitle = \"Order\"\n+++\n{% for p in pages %}{{ p.title }},{% endfor %}",
+        );
+        let outputs = r#"
+            statisk.template("order.html")
+                :filter(function(page) return page.dir == "posts" end)
+                :each(function(pages) return { { out = "order.html", pages = pages } } end)
+        "#;
+        let config = scratch.config(outputs);
+        let templates = Templates::new(&config.config.templates).unwrap();
+        let site = Site::build(&config, BuildMode::Normal).unwrap();
+        let page = site
+            .pages
+            .iter()
+            .find(|p| p.out_path == Path::new("order.html"))
+            .unwrap();
+        let pass = RenderPass::new(&config, &templates, BuildMode::Normal, &site).unwrap();
+        assert_eq!(page.render(&pass).unwrap().output.trim(), "A,B,C,");
+    }
+
+    #[test]
+    fn invalid_dates_name_the_field() {
+        let scratch = Scratch::new();
+        let config = scratch.config(OUTPUTS);
+        let failure = || {
+            let error = Site::build(&config, BuildMode::Normal).err().unwrap();
+            format!("{error:#}")
+        };
+
+        scratch.edit(INDEX, "title =", "created = 12\ntitle =");
+        let error = failure();
+        assert!(
+            error.ends_with("index.html: `created` must be a date like 2026-01-05, got 12"),
+            "{error}"
+        );
+
+        scratch.edit(INDEX, "created = 12\n", "");
+        scratch.write(
+            "content/pages/dated.typ",
+            "#metadata((title: \"Dated\", last_modified: \"January\")) <frontmatter>",
+        );
+        let error = failure();
+        assert!(
+            error.ends_with(
+                "dated.typ: `last_modified` must be a date like 2026-01-05, got \"January\""
+            ),
+            "{error}"
+        );
     }
 
     #[test]

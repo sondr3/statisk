@@ -1,9 +1,7 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use jiff::civil::Date;
 use minijinja::{Value, context, value::Serde};
-use serde::{Deserialize, Deserializer, Serialize};
-
-use crate::utils::toml_date_jiff_serde;
+use serde::{Deserialize, Serialize};
 
 pub type Extra = serde_json::Map<String, serde_json::Value>;
 
@@ -15,22 +13,12 @@ pub struct Frontmatter {
     pub description: Option<String>,
     pub slug: Option<String>,
     pub layout: Option<String>,
-    #[serde(with = "toml_date_jiff_serde", default)]
     pub last_modified: Option<Date>,
-    #[serde(with = "toml_date_jiff_serde", default)]
     pub created: Option<Date>,
     #[serde(default)]
     pub draft: bool,
-    #[serde(default, deserialize_with = "deserialize_extra")]
+    #[serde(default)]
     pub extra: Extra,
-}
-
-fn deserialize_extra<'de, D>(deserializer: D) -> Result<Extra, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let table = toml::Table::deserialize(deserializer)?;
-    Ok(table.into_iter().map(|(k, v)| (k, to_json(v))).collect())
 }
 
 fn to_json(value: toml::Value) -> serde_json::Value {
@@ -42,6 +30,24 @@ fn to_json(value: toml::Value) -> serde_json::Value {
         toml::Value::Datetime(d) => d.to_string().into(),
         toml::Value::Array(a) => a.into_iter().map(to_json).collect(),
         toml::Value::Table(t) => t.into_iter().map(|(k, v)| (k, to_json(v))).collect(),
+    }
+}
+
+fn describe(
+    frontmatter: &serde_json::Value,
+    err: &serde_path_to_error::Error<serde_json::Error>,
+) -> anyhow::Error {
+    let field = err.path().to_string();
+    let reason = err.inner().to_string();
+    let reason = reason.split(", expected one of").next().unwrap_or(&reason);
+
+    match field.as_str() {
+        "." => anyhow!("invalid frontmatter: {reason}"),
+        "created" | "last_modified" => {
+            let got = frontmatter.get(&field).map_or_default(ToString::to_string);
+            anyhow!("`{field}` must be a date like 2026-01-05, got {got}")
+        }
+        _ => anyhow!("invalid frontmatter field `{field}`: {reason}"),
     }
 }
 
@@ -61,7 +67,12 @@ impl Frontmatter {
     }
 
     pub fn deserialize(input: &str) -> Result<Self> {
-        toml::from_str(input).context("Could not parse frontmatter")
+        let table: toml::Table = toml::from_str(input).context("Could not parse frontmatter")?;
+        Self::from_json(to_json(toml::Value::Table(table)))
+    }
+
+    pub fn from_json(value: serde_json::Value) -> Result<Self> {
+        serde_path_to_error::deserialize(&value).map_err(|err| describe(&value, &err))
     }
 
     pub fn url(&self, stem: &str) -> String {

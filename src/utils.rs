@@ -92,38 +92,3 @@ pub fn digest_filename(filename: &Path, content: &str) -> PathBuf {
     let path = PathBuf::from(filename).with_extension(hash);
     append_extension(&path, extension)
 }
-
-pub mod toml_date_jiff_serde {
-    use jiff::civil::Date;
-    use serde::{self, Deserialize, Deserializer, Serializer};
-    use toml::value::Datetime;
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<Date>, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let s = Datetime::deserialize(deserializer)?;
-        match s.date {
-            None => Ok(None),
-            Some(date) => Ok(Some(
-                Date::new(
-                    date.year.cast_signed(),
-                    date.month.cast_signed(),
-                    date.day.cast_signed(),
-                )
-                .map_err(serde::de::Error::custom)?,
-            )),
-        }
-    }
-
-    #[allow(clippy::ref_option, clippy::trivially_copy_pass_by_ref)]
-    pub fn serialize<S>(date: &Option<Date>, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        match date {
-            None => serializer.serialize_none(),
-            Some(date) => serializer.serialize_str(&date.to_string()),
-        }
-    }
-}

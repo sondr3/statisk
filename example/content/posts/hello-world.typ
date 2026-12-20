@@ -1,7 +1,8 @@
 #metadata((
   title: "Hello, world",
   description: "The first post",
-  extra: (date: "2026-01-05", tags: ("Rust", "Static Sites")),
+  created: "2026-01-05",
+  extra: (tags: ("Rust", "Static Sites")),
 )) <frontmatter>
 
 #import "/_shared/site.typ": byline
