@@ -1,94 +1,89 @@
-use std::{
-    ffi::{OsStr, OsString},
-    path::{Path, PathBuf},
-};
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use sha1_smol::Sha1;
 use walkdir::{DirEntry, WalkDir};
 
 pub fn append_extension(path: &Path, ext: impl AsRef<OsStr>) -> PathBuf {
-    let mut os_str: OsString = path.into();
-    os_str.push(".");
-    os_str.push(ext.as_ref());
-    os_str.into()
+	let mut os_str: OsString = path.into();
+	os_str.push(".");
+	os_str.push(ext.as_ref());
+	os_str.into()
 }
 
 pub fn unprefixed_parent(path: &Path, root: impl AsRef<Path>) -> Option<String> {
-    path.strip_prefix(root)
-        .ok()?
-        .parent()
-        .filter(|f| f.components().count() > 0)
-        .map(|f| f.to_owned().to_string_lossy().to_string())
+	path.strip_prefix(root)
+		.ok()?
+		.parent()
+		.filter(|f| f.components().count() > 0)
+		.map(|f| f.to_owned().to_string_lossy().to_string())
 }
 
 pub fn split_frontmatter(content: &str) -> (Option<String>, String) {
-    let content = content.trim_start();
-    if let Some(content) = content.strip_prefix("+++")
-        && let Some((fm, content)) = content.split_once("+++")
-    {
-        return (Some(fm.to_string()), content.to_string());
-    }
+	let content = content.trim_start();
+	if let Some(content) = content.strip_prefix("+++")
+		&& let Some((fm, content)) = content.split_once("+++")
+	{
+		return (Some(fm.to_string()), content.to_string());
+	}
 
-    (None, content.to_string())
+	(None, content.to_string())
 }
 
 pub fn slugify(input: &str) -> String {
-    let mut slug = String::with_capacity(input.len());
-    for c in input.chars().flat_map(char::to_lowercase) {
-        if c.is_alphanumeric() {
-            slug.push(c);
-        } else if !slug.is_empty() && !slug.ends_with('-') {
-            slug.push('-');
-        }
-    }
-    slug.truncate(slug.trim_end_matches('-').len());
-    slug
+	let mut slug = String::with_capacity(input.len());
+	for c in input.chars().flat_map(char::to_lowercase) {
+		if c.is_alphanumeric() {
+			slug.push(c);
+		} else if !slug.is_empty() && !slug.ends_with('-') {
+			slug.push('-');
+		}
+	}
+	slug.truncate(slug.trim_end_matches('-').len());
+	slug
 }
 
 pub fn is_file(entry: &DirEntry) -> bool {
-    entry.file_type().is_file()
+	entry.file_type().is_file()
 }
 
 pub fn is_visible(entry: &DirEntry) -> bool {
-    !entry
-        .file_name()
-        .to_str()
-        .is_some_and(|s| s.starts_with('.'))
+	!entry.file_name().to_str().is_some_and(|s| s.starts_with('.'))
 }
 
 pub fn find_files<F>(directory: &Path, filter_files: F) -> impl Iterator<Item = PathBuf> + use<F>
 where
-    F: Fn(&DirEntry) -> bool,
+	F: Fn(&DirEntry) -> bool,
 {
-    WalkDir::new(directory)
-        .into_iter()
-        .filter_entry(is_visible)
-        .filter_map(Result::ok)
-        .filter(filter_files)
-        .map(|f| f.path().to_owned())
+	WalkDir::new(directory)
+		.into_iter()
+		.filter_entry(is_visible)
+		.filter_map(Result::ok)
+		.filter(filter_files)
+		.map(|f| f.path().to_owned())
 }
 
 pub fn copy_file(source: &Path, dest: &Path) -> Result<()> {
-    std::fs::create_dir_all(dest.parent().unwrap())?;
-    std::fs::copy(source, dest)?;
+	std::fs::create_dir_all(dest.parent().unwrap())?;
+	std::fs::copy(source, dest)?;
 
-    Ok(())
+	Ok(())
 }
 
 pub fn write_file(path: &Path, content: impl AsRef<[u8]>) -> Result<()> {
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    std::fs::write::<&Path, &[u8]>(path, content.as_ref())?;
-    Ok(())
+	std::fs::create_dir_all(path.parent().unwrap())?;
+	std::fs::write::<&Path, &[u8]>(path, content.as_ref())?;
+	Ok(())
 }
 
 pub fn digest_filename(filename: &Path, content: &str) -> PathBuf {
-    let digest = Sha1::from(content).hexdigest();
-    let hash = digest.split_at(8).0;
-    let Some(extension) = filename.extension() else {
-        panic!("No extension found for {}", filename.display());
-    };
+	let digest = Sha1::from(content).hexdigest();
+	let hash = digest.split_at(8).0;
+	let Some(extension) = filename.extension() else {
+		panic!("No extension found for {}", filename.display());
+	};
 
-    let path = PathBuf::from(filename).with_extension(hash);
-    append_extension(&path, extension)
+	let path = PathBuf::from(filename).with_extension(hash);
+	append_extension(&path, extension)
 }
