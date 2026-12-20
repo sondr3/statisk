@@ -6,7 +6,7 @@ use std::{
 
 use ahash::{HashMap, HashSet};
 use anyhow::{Context, Result, anyhow};
-use minijinja::{Value, value::Serde};
+use minijinja::{Value, context, value::Serde};
 
 use crate::{
     asset::{Asset, PublicFile},
@@ -41,7 +41,11 @@ impl<'a> RenderPass<'a> {
             .iter()
             .map(|page| {
                 let summary = page.summary(config)?;
-                let value = Serde(&summary).into();
+                let content = match page.kind {
+                    ContentType::Typst => page.body.as_str(),
+                    _ => "",
+                };
+                let value = context! { content => content, ..Value::from(Serde(&summary)) };
                 Ok((summary, value))
             })
             .collect::<Result<Vec<(PageSummary, Value)>>>()?;

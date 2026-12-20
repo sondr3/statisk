@@ -170,11 +170,17 @@ HTML and XML templates; use `|safe` for trusted HTML.
 | `title`, `subtitle`, `description`, `slug`, `last_modified`, `created`, `draft`, `extra` | the page's frontmatter |
 | `content` | the rendered Typst document, in a layout |
 | `canonical_url` | the page's absolute URL |
-| `pages` | every page: its frontmatter plus `url`, `canonical_url`, `out_path`, `dir` and `kind` |
+| `pages` | every page: its frontmatter plus `url`, `canonical_url`, `out_path`, `dir`, `kind` and `content` |
 | `config` | `site`, `author` and `config` from `statisk.lua` |
 | `data` | `data` from `statisk.lua` |
 | `is_dev` | true in `statisk dev` |
 | `get_asset('styles.css')` | the built path of an asset, hashed in production |
+
+A page's `content` in `pages` is the rendered HTML of a Typst page, and empty
+for templates. Unlike the layout's own `content` it is escaped, which is what a
+feed's `<content type="html">` needs; use `{{ page.content | safe }}` in HTML.
+A template that reads it should `:watch("content/**/*.typ")`, since editing a
+page's text does not otherwise re-render the templates that list it.
 
 # LICENSE
 

@@ -676,6 +676,33 @@ mod tests {
     }
 
     #[test]
+    fn pages_carry_the_content_of_typst_pages() {
+        let scratch = Scratch::new();
+        scratch.write(
+            "templates/feed.xml",
+            "{% for p in pages %}[{{ p.title }}:{{ p.content }}]{% endfor %}",
+        );
+        scratch.write(
+            "templates/all.html",
+            "+++\ntitle = \"All\"\nslug = \"all\"\n+++\n\
+             {% for p in pages %}[{{ p.title }}:{{ p.content | safe }}]{% endfor %}",
+        );
+
+        let outputs = r#"statisk.template("feed.xml"), statisk.template("all.html")"#;
+        let config = load_config(&scratch.root, outputs);
+        let templates = Templates::new(&config.config.templates).unwrap();
+        let mut site = Site::build(&config, BuildMode::Normal).unwrap();
+        render_site(&config, &templates, BuildMode::Optimized, &mut site).unwrap();
+
+        let read = |path: &str| std::fs::read_to_string(config.config.out_dir.join(path)).unwrap();
+        let feed = read("feed.xml");
+        assert!(feed.contains("[About:&lt;h3&gt;Hello, world!"), "{feed}");
+        assert!(feed.contains("[All:]"), "{feed}");
+        let all = read("all/index.html");
+        assert!(all.contains("[About:<h3>Hello, world!</h3>"), "{all}");
+    }
+
+    #[test]
     fn unknown_frontmatter_fields_are_an_error() {
         let scratch = Scratch::new();
         scratch.edit(INDEX, "title =", "tags = []\ntitle =");

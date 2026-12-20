@@ -87,8 +87,8 @@ the minijinja and `ignore` sources; the binary was not run.
 - [x] **Data files:** `data` in `statisk.lua` is exposed to templates, and
       Lua files it `require`s are watched. JSON and TOML files cannot be
       loaded yet.
-- [ ] **Feeds:** `PageSummary` has no body or rendered content, so a full-text
-      Atom/RSS feed is not possible.
+- [x] **Feeds:** entries in `pages` carry the rendered `content` of Typst
+      pages. A feed template has to watch the content itself.
 - [ ] **Typst assets:** only same-directory `_*.typ` files resolve, so there
       are no images, subfolders or packages, and `datetime.today()` returns
       none.
