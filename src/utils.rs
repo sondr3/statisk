@@ -33,6 +33,19 @@ pub fn split_frontmatter(content: &str) -> (Option<String>, String) {
     (None, content.to_string())
 }
 
+pub fn slugify(input: &str) -> String {
+    let mut slug = String::with_capacity(input.len());
+    for c in input.chars().flat_map(char::to_lowercase) {
+        if c.is_alphanumeric() {
+            slug.push(c);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    slug.truncate(slug.trim_end_matches('-').len());
+    slug
+}
+
 pub fn is_file(entry: &DirEntry) -> bool {
     entry.file_type().is_file()
 }

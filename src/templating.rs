@@ -21,7 +21,7 @@ use crate::{
     build_mode::BuildMode,
     lua::LuaStatisk,
     site::Site,
-    utils::{find_files, is_file, unprefixed_parent},
+    utils::{find_files, is_file, slugify, unprefixed_parent},
 };
 
 pub fn is_page(path: &Path) -> bool {
@@ -123,6 +123,7 @@ impl Templates {
         env.set_loader(path_loader(root));
         add_to_environment(&mut env);
         env.add_function("get_asset", get_asset);
+        env.add_filter("slug", |input: &str| slugify(input));
 
         env.set_syntax(
             SyntaxConfig::builder()

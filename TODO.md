@@ -93,5 +93,17 @@ the minijinja and `ignore` sources; the binary was not run.
       images and subfolders, and import packages. `datetime.today()` works.
       A page that only uses `today` is not rebuilt when the date changes.
       `sys.inputs` holds `config`, `data` and `is_dev`.
-- [ ] **Smaller gaps:** pagination and taxonomies, configurable browser
-      targets, source maps, and a `check` or `clean` command.
+- [x] **Pagination and taxonomies:** `:each` renders a template once per
+      output a Lua function returns.
+- [ ] **Smaller gaps:** configurable browser targets, source maps, and a
+      `check` or `clean` command.
+
+## Testing
+
+- [ ] **Integration tests against the example site:** the `:each` tests in
+      `src/site.rs` define a small site inline (a Lua config, posts and
+      templates). Add posts, tags and `:each` outputs to `example/`, test them
+      by building the example from `tests/`, and shrink the inline tests. The
+      crate is binary-only, so that means running the binary or adding a
+      library target. The unit tests that copy `example/` assert exact page
+      lists and need updating alongside.

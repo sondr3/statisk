@@ -14,6 +14,8 @@ use mlua::{
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::{content::PageSummary, utils::slugify};
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct LuaSiteConfig {
     pub url: Url,
@@ -223,6 +225,22 @@ pub struct Output {
     pub globs: GlobSet,
     pub out: Option<String>,
     pub filter: Option<LuaFunction>,
+    pub each: Option<LuaFunction>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Entry {
+    pub out: String,
+    pub title: Option<String>,
+    #[serde(default)]
+    pub pages: Vec<EntryPage>,
+    #[serde(default)]
+    pub context: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EntryPage {
+    pub out_path: PathBuf,
 }
 
 impl fmt::Debug for Output {
@@ -244,6 +262,34 @@ impl Output {
             None => Ok(true),
         }
     }
+
+    pub fn entries(&self, pages: Vec<&PageSummary>) -> LuaResult<Vec<Entry>> {
+        let Some(each) = &self.each else {
+            return Ok(Vec::new());
+        };
+
+        let entries: LuaValue = each.call(pages)?;
+        let entries =
+            Vec::<Entry>::deserialize(mlua::serde::Deserializer::new(entries)).map_err(|err| {
+                LuaError::runtime(format!("each must return a list of outputs: {err}"))
+            })?;
+        for entry in &entries {
+            validate_out(&entry.out)?;
+        }
+        Ok(entries)
+    }
+}
+
+fn validate_out(out: &str) -> LuaResult<()> {
+    let is_relative = Path::new(out)
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    if out.is_empty() || !is_relative {
+        return Err(LuaError::runtime(format!(
+            "out path '{out}' must be a relative path inside the output directory"
+        )));
+    }
+    Ok(())
 }
 
 impl UserData for Output {}
@@ -255,6 +301,7 @@ pub struct OutputBuilder {
     pub globs: Vec<String>,
     pub out: Option<String>,
     pub filter: Option<LuaFunction>,
+    pub each: Option<LuaFunction>,
 }
 
 impl OutputBuilder {
@@ -277,14 +324,20 @@ impl OutputBuilder {
         }
 
         if let Some(out) = &self.out {
-            let is_relative = Path::new(out)
-                .components()
-                .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-            if out.is_empty() || !is_relative {
+            validate_out(out)?;
+            if self.each.is_some() {
                 return Err(LuaError::runtime(format!(
-                    "out path '{out}' must be a relative path inside the output directory"
+                    "statisk.template(\"{}\") has both :out() and :each(), \
+                     set the out path of each output in :each() instead",
+                    self.source
                 )));
             }
+        }
+        if self.each.is_some() && matches!(self.kind, OutputKind::Copy) {
+            return Err(LuaError::runtime(format!(
+                "statisk.copy(\"{}\") cannot use :each(), it is for templates",
+                self.source
+            )));
         }
 
         Ok(Output {
@@ -295,6 +348,7 @@ impl OutputBuilder {
             globs: watcher.build().context("Failed to build glob set")?,
             out: self.out.clone(),
             filter: self.filter.clone(),
+            each: self.each.clone(),
         })
     }
 
@@ -318,6 +372,7 @@ impl OutputBuilder {
             globs: Vec::new(),
             out: None,
             filter: None,
+            each: None,
         }
     }
 }
@@ -378,6 +433,11 @@ impl UserData for OutputBuilder {
             this.borrow_mut::<Self>()?.filter = Some(filter);
             Ok(this)
         });
+
+        methods.add_function("each", |_, (this, each): (AnyUserData, LuaFunction)| {
+            this.borrow_mut::<Self>()?.each = Some(each);
+            Ok(this)
+        });
     }
 }
 
@@ -419,6 +479,11 @@ pub fn create_lua_context(root: &Path) -> LuaResult<Lua> {
     statisk_table.set(
         "template",
         lua.create_function(|_, glob: String| Ok(OutputBuilder::new(OutputKind::Template, glob)))?,
+    )?;
+
+    statisk_table.set(
+        "slug",
+        lua.create_function(|_, input: String| Ok(slugify(&input)))?,
     )?;
 
     loaded.set("statisk", statisk_table)?;
@@ -468,6 +533,24 @@ mod tests {
 
         let error = load("data = { f = function() end }").err().unwrap();
         assert!(error.to_string().contains("could not read data"), "{error}");
+    }
+
+    #[test]
+    fn slugs_are_lowercase_words_joined_by_dashes() {
+        let lua = create_lua_context(Path::new("/site")).unwrap();
+        for (input, expected) in [
+            ("Static Sites", "static-sites"),
+            ("  Hello, World!  ", "hello-world"),
+            ("Blåbærsyltetøy", "blåbærsyltetøy"),
+            ("C++", "c"),
+            ("", ""),
+        ] {
+            let slug: String = lua
+                .load(format!(r#"return require("statisk").slug("{input}")"#))
+                .eval()
+                .unwrap();
+            assert_eq!(slug, expected, "{input}");
+        }
     }
 
     #[test]
@@ -546,6 +629,14 @@ mod tests {
             (
                 r#"statisk.template("index.html"):out("/tmp/x.html")"#,
                 "out path '/tmp/x.html' must be a relative path inside the output directory",
+            ),
+            (
+                r#"statisk.template("tag.html"):out("tag.html"):each(function() end)"#,
+                r#"statisk.template("tag.html") has both :out() and :each()"#,
+            ),
+            (
+                r#"statisk.copy("public/**"):each(function() end)"#,
+                r#"statisk.copy("public/**") cannot use :each()"#,
             ),
         ] {
             let error = load(&format!("outputs = {{ {outputs} }}")).unwrap_err();

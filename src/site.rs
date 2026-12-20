@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use ahash::{HashMap, HashSet};
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 
 use crate::{
     asset::{Asset, PublicFile, is_buildable_css_file, is_js},
@@ -31,6 +31,7 @@ pub struct Rebuild {
 pub struct Site {
     pub assets: Vec<Asset>,
     pub pages: Vec<Content>,
+    pub fanouts: Vec<Content>,
     pub public_files: Vec<PublicFile>,
     pub uses_pages: Option<HashSet<PathBuf>>,
 }
@@ -38,13 +39,14 @@ pub struct Site {
 impl Site {
     pub fn build(config: &LuaStatisk, mode: BuildMode) -> Result<Self> {
         let paths = &config.config;
-        let pages = collect_all_pages(config, mode)?;
+        let (pages, fanouts) = collect_all_pages(config, mode)?;
 
         let assets = collect_assets(paths, mode)?;
         let public_files = collect_public_files(config)?;
 
         Ok(Self {
             pages,
+            fanouts,
             assets,
             public_files,
             uses_pages: None,
@@ -110,18 +112,35 @@ impl Site {
                 dirty.contains(&output)
             })?);
         }
+        drop_drafts(&mut fresh, mode);
+        let (fresh, fresh_fanouts) = split_fanouts(config, fresh);
         let mut out_paths: Vec<PathBuf> = fresh.iter().map(|p| p.out_path.clone()).collect();
 
         let mut pages: Vec<Content> = self
             .pages
             .iter()
-            .filter(|p| !is_replaced(p))
+            .filter(|p| p.generated.is_none() && !is_replaced(p))
             .cloned()
             .collect();
         pages.extend(fresh);
-        drop_drafts(&mut pages, mode);
-        sort_pages(&mut pages);
-        ensure_unique_out_paths(&pages, &paths.root)?;
+        let mut fanouts: Vec<Content> = self
+            .fanouts
+            .iter()
+            .filter(|p| !is_replaced(p))
+            .cloned()
+            .collect();
+        fanouts.extend(fresh_fanouts);
+        let pages = expand(config, pages, &fanouts)?;
+
+        let generated = |pages: &[Content], only_dirty: bool| -> Vec<PathBuf> {
+            pages
+                .iter()
+                .filter(|p| p.generated.is_some())
+                .filter(|p| !only_dirty || p.output.is_some_and(|o| dirty.contains(&o)))
+                .map(|p| p.out_path.clone())
+                .collect()
+        };
+        out_paths.extend(generated(&pages, true));
 
         let render = if changeset.has(ChangeKind::Layout)
             || asset_paths(&self.assets) != asset_paths(&assets)
@@ -135,6 +154,11 @@ impl Site {
                     out_paths.push(page.out_path.clone());
                 }
             }
+            for out_path in generated(&pages, false) {
+                if !out_paths.contains(&out_path) {
+                    out_paths.push(out_path);
+                }
+            }
             Render::Pages(out_paths)
         } else {
             Render::Everything
@@ -142,6 +166,7 @@ impl Site {
 
         let site = Self {
             pages,
+            fanouts,
             assets,
             public_files,
             uses_pages: self.uses_pages.clone(),
@@ -226,14 +251,57 @@ fn drop_drafts(pages: &mut Vec<Content>, mode: BuildMode) {
     }
 }
 
-fn collect_all_pages(config: &LuaStatisk, mode: BuildMode) -> Result<Vec<Content>> {
+fn split_fanouts(config: &LuaStatisk, pages: Vec<Content>) -> (Vec<Content>, Vec<Content>) {
+    pages.into_iter().partition(|page| {
+        page.output
+            .is_none_or(|output| config.output(output).each.is_none())
+    })
+}
+
+fn expand(
+    config: &LuaStatisk,
+    mut pages: Vec<Content>,
+    fanouts: &[Content],
+) -> Result<Vec<Content>> {
+    let root = &config.config.root;
+    let summaries = summaries(&pages, config)?;
+    let mut generated = Vec::new();
+
+    for fanout in fanouts {
+        let Some(id) = fanout.output else { continue };
+        let output = config.output(id);
+        let source = fanout.source.strip_prefix(root).unwrap_or(&fanout.source);
+
+        let mut visible = Vec::new();
+        for summary in &summaries {
+            let included = output
+                .includes(summary)
+                .map_err(|err| anyhow!("filter failed for {}: {err}", source.display()))?;
+            if included {
+                visible.push(summary);
+            }
+        }
+
+        let entries = output
+            .entries(visible)
+            .map_err(|err| anyhow!("each failed for {}: {err}", source.display()))?;
+        generated.extend(entries.into_iter().map(|entry| fanout.generate(entry)));
+    }
+
+    pages.extend(generated);
+    sort_pages(&mut pages);
+    ensure_unique_out_paths(&pages, root)?;
+    Ok(pages)
+}
+
+fn collect_all_pages(config: &LuaStatisk, mode: BuildMode) -> Result<(Vec<Content>, Vec<Content>)> {
     let inputs = TypstInputs::new(config, mode)?;
     let mut pages = collect_content(&config.config, &inputs)?;
     pages.extend(collect_pages(config)?);
     drop_drafts(&mut pages, mode);
-    sort_pages(&mut pages);
-    ensure_unique_out_paths(&pages, &config.config.root)?;
-    Ok(pages)
+    let (pages, fanouts) = split_fanouts(config, pages);
+    let pages = expand(config, pages, &fanouts)?;
+    Ok((pages, fanouts))
 }
 
 fn source_files(directory: &Path) -> impl Iterator<Item = PathBuf> {
@@ -962,6 +1030,189 @@ mod tests {
         assert_eq!(filtered.matches("<url>").count(), 2);
         assert!(filtered.contains("www.example.org&#x2f;about&#x2f;"));
         assert!(filtered.contains("www.example.org&#x2f;other&#x2f;"));
+    }
+
+    const EACH: &str = r#"
+        statisk.template("tag.html")
+            :filter(function(page) return page.dir == "posts" end)
+            :each(function(pages)
+                local tags, by_tag = {}, {}
+                for _, page in ipairs(pages) do
+                    for _, tag in ipairs(page.extra.tags or {}) do
+                        if not by_tag[tag] then
+                            by_tag[tag] = {}
+                            table.insert(tags, tag)
+                        end
+                        table.insert(by_tag[tag], page)
+                    end
+                end
+
+                local outputs = {}
+                for _, tag in ipairs(tags) do
+                    table.insert(outputs, {
+                        out = "tags/" .. statisk.slug(tag) .. "/index.html",
+                        title = "Tagged " .. tag,
+                        pages = by_tag[tag],
+                        context = { tag = tag },
+                    })
+                end
+                return outputs
+            end),
+        statisk.template("blog.html")
+            :filter(function(page) return page.dir == "posts" end)
+            :each(function(pages)
+                table.sort(pages, function(a, b) return a.title > b.title end)
+                local outputs = {}
+                for i = 1, #pages, 2 do
+                    local number = (i + 1) // 2
+                    table.insert(outputs, {
+                        out = number == 1 and "blog/index.html" or ("blog/" .. number .. "/index.html"),
+                        pages = { pages[i], pages[i + 1] },
+                        context = { number = number },
+                    })
+                end
+                return outputs
+            end),
+        statisk.template("sitemap.xml")
+    "#;
+
+    fn each_site() -> Scratch {
+        let scratch = Scratch::new();
+        for (name, tags) in [
+            ("a", r#"("Rust", "Static Sites")"#),
+            ("b", r#"("Rust",)"#),
+            ("c", "()"),
+        ] {
+            scratch.write(
+                &format!("content/posts/{name}.typ"),
+                &format!(
+                    "#metadata((title: \"{}\", extra: (tags: {tags}))) <frontmatter>",
+                    name.to_uppercase()
+                ),
+            );
+        }
+        scratch.write("templates/posts/[page].html", "{{ content }}");
+        scratch.write(
+            "templates/tag.html",
+            "+++\ntitle = \"Tag\"\n+++\n\
+             {{ title }}|{{ tag }}|{{ tag | slug }}|{% for p in pages %}{{ p.title }},{% endfor %}",
+        );
+        scratch.write(
+            "templates/blog.html",
+            "+++\ntitle = \"Blog\"\n+++\n\
+             {{ title }}|{{ number }}|{% for p in pages %}{{ p.title }},{% endfor %}",
+        );
+        scratch
+    }
+
+    #[test]
+    fn each_renders_a_template_once_per_output() {
+        let scratch = each_site();
+        let config = load_config(&scratch.root, EACH);
+        let templates = Templates::new(&config.config.templates).unwrap();
+        let mut site = Site::build(&config, BuildMode::Normal).unwrap();
+        assert_eq!(
+            out_paths(&site.pages),
+            paths(&[
+                "a/index.html",
+                "about/index.html",
+                "b/index.html",
+                "blog/2/index.html",
+                "blog/index.html",
+                "c/index.html",
+                "other/index.html",
+                "sitemap.xml",
+                "tags/rust/index.html",
+                "tags/static-sites/index.html",
+            ])
+        );
+        render_site(&config, &templates, BuildMode::Optimized, &mut site).unwrap();
+
+        let read = |path: &str| std::fs::read_to_string(config.config.out_dir.join(path)).unwrap();
+        assert_eq!(read("tags/rust/index.html"), "Tagged Rust|Rust|rust|A,B,");
+        assert_eq!(
+            read("tags/static-sites/index.html"),
+            "Tagged Static Sites|Static Sites|static-sites|A,"
+        );
+        assert_eq!(read("blog/index.html"), "Blog|1|C,B,");
+        assert_eq!(read("blog/2/index.html"), "Blog|2|A,");
+        assert!(read("sitemap.xml").contains("tags&#x2f;rust&#x2f;</loc>"));
+    }
+
+    #[test]
+    fn each_outputs_follow_the_pages_in_dev() {
+        let scratch = each_site();
+        let config = load_config(&scratch.root, EACH);
+        let templates = Templates::new(&config.config.templates).unwrap();
+        let mut site = Site::build(&config, BuildMode::Normal).unwrap();
+        render_site(&config, &templates, BuildMode::Normal, &mut site).unwrap();
+
+        let rebuild = |site: &Site, path: &str, kind: ChangeKind| {
+            let (mut next, rebuild) = site
+                .rebuild(&config, BuildMode::Normal, &change(path, kind))
+                .unwrap();
+            render_rebuild(&config, &templates, BuildMode::Normal, &mut next, &rebuild).unwrap();
+            let Render::Pages(mut rendered) = rebuild.pages else {
+                panic!("rendered everything for {path}");
+            };
+            rendered.sort();
+            (next, rendered, rebuild.stale)
+        };
+        let exists = |path: &str| config.config.out_dir.join(path).exists();
+
+        scratch.edit("content/posts/c.typ", "tags: ()", "tags: (\"New\",)");
+        let (site, rendered, stale) = rebuild(&site, "content/posts/c.typ", ChangeKind::Content);
+        assert_eq!(
+            rendered,
+            paths(&[
+                "blog/2/index.html",
+                "blog/index.html",
+                "c/index.html",
+                "sitemap.xml",
+                "tags/new/index.html",
+                "tags/rust/index.html",
+                "tags/static-sites/index.html",
+            ])
+        );
+        assert_eq!(stale, paths(&[]));
+        assert!(exists("tags/new/index.html"));
+
+        let (site, rendered, _) = rebuild(&site, "templates/tag.html", ChangeKind::Template);
+        assert_eq!(
+            rendered,
+            paths(&[
+                "tags/new/index.html",
+                "tags/rust/index.html",
+                "tags/static-sites/index.html",
+            ])
+        );
+
+        scratch.edit("content/posts/c.typ", "tags: (\"New\",)", "tags: ()");
+        let (_, _, stale) = rebuild(&site, "content/posts/c.typ", ChangeKind::Content);
+        assert_eq!(stale, paths(&["tags/new/index.html"]));
+        assert!(!exists("tags/new/index.html"));
+    }
+
+    #[test]
+    fn each_errors_name_the_template() {
+        let scratch = each_site();
+        for (each, expected) in [
+            (r#"error("boom")"#, "each failed for templates/tag.html"),
+            (
+                r#"return { { pages = {} } }"#,
+                "each must return a list of outputs: deserialize error: missing field `out`",
+            ),
+            (
+                r#"return { { out = "../x.html" } }"#,
+                "out path '../x.html' must be a relative path",
+            ),
+        ] {
+            let outputs =
+                format!(r#"statisk.template("tag.html"):each(function(pages) {each} end)"#);
+            let config = load_config(&scratch.root, &outputs);
+            let error = Site::build(&config, BuildMode::Normal).err().unwrap();
+            assert!(format!("{error:#}").contains(expected), "{error:#}");
+        }
     }
 
     #[test]

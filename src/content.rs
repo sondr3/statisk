@@ -15,7 +15,7 @@ use url::Url;
 
 use crate::{
     frontmatter::{Extra, Frontmatter},
-    lua::{LuaStatisk, OutputId},
+    lua::{Entry, LuaStatisk, OutputId},
     render::RenderPass,
     templating::{TemplatePath, TrackedPages},
     typst::{TypstInputs, compile_typst},
@@ -60,6 +60,13 @@ pub struct Content {
     pub body: String,
     pub kind: ContentType,
     pub output: Option<OutputId>,
+    pub generated: Option<Generated>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Generated {
+    pub pages: Vec<PathBuf>,
+    pub context: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -150,7 +157,21 @@ impl Content {
             body,
             frontmatter,
             output: None,
+            generated: None,
         })
+    }
+
+    pub fn generate(&self, entry: Entry) -> Self {
+        let mut page = self.clone();
+        page.set_out_path(&entry.out);
+        if let Some(title) = entry.title {
+            page.frontmatter.title = title;
+        }
+        page.generated = Some(Generated {
+            pages: entry.pages.into_iter().map(|p| p.out_path).collect(),
+            context: entry.context,
+        });
+        page
     }
 
     /// Override the computed output path, e.g. from an output's `:out()`.
@@ -173,6 +194,10 @@ impl Content {
         let (pages, used) = TrackedPages::wrap(pass.visible_pages(self)?);
         let context = context! { ..pass.base.clone(), ..self.context(pass.config)? };
         let context = context! { pages => pages, ..context };
+        let context = match &self.generated {
+            Some(generated) => context! { ..context, ..Value::from(Serde(&generated.context)) },
+            None => context,
+        };
 
         let output = if self.kind == ContentType::Typst {
             pass.templates.render_template(&self.layout(), context)?

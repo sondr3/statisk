@@ -97,6 +97,43 @@ what `outputs` lists is written:
 - `:watch(glob)` re-renders a template when matching files change.
 - `:filter(function(page) ... end)` selects which pages the template sees in
   `pages`.
+- `:each(function(pages) ... end)` renders a template once per output the
+  function returns, for tag pages and pagination.
+
+`:each` gets the pages the template sees and returns a list of outputs:
+
+```lua
+statisk.template("tag.html"):each(function(pages)
+    local by_tag = {}
+    for _, page in ipairs(pages) do
+        for _, tag in ipairs(page.extra.tags or {}) do
+            by_tag[tag] = by_tag[tag] or {}
+            table.insert(by_tag[tag], page)
+        end
+    end
+
+    local outputs = {}
+    for tag, tagged in pairs(by_tag) do
+        table.insert(outputs, {
+            out = "tags/" .. statisk.slug(tag) .. "/index.html",
+            title = "Tagged " .. tag,
+            pages = tagged,
+            context = { tag = tag },
+        })
+    end
+    return outputs
+end)
+```
+
+`out` is required. `title` replaces the template's title, `pages` is what the
+template sees as `pages`, in the order given, and the values in `context` are
+added to the template's variables without replacing the built-in ones. The
+template itself is not written, and the generated pages are part of `pages`
+for other templates, but not for other `:each` functions.
+
+`statisk.slug("Static Sites")` returns `static-sites`. It keeps letters and
+digits, so `C++` and `C` both become `c`; two outputs with the same path are an
+error.
 
 `data` is a table of your own that templates read as `data`:
 
@@ -198,6 +235,7 @@ HTML and XML templates; use `|safe` for trusted HTML.
 | `data` | `data` from `statisk.lua` |
 | `is_dev` | true in `statisk dev` |
 | `get_asset('styles.css')` | the built path of an asset, hashed in production |
+| `value \| slug` | the same slug as `statisk.slug`, for linking to generated pages |
 
 A page's `content` in `pages` is the rendered HTML of a Typst page, and empty
 for templates. Unlike the layout's own `content` it is escaped, which is what a

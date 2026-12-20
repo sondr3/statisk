@@ -25,6 +25,7 @@ pub struct RenderPass<'a> {
     pub mode: BuildMode,
     pub base: Value,
     summaries: Vec<(PageSummary, Value)>,
+    by_out_path: HashMap<PathBuf, Value>,
     visible: RefCell<HashMap<OutputId, Arc<Vec<Value>>>>,
     unfiltered: Arc<Vec<Value>>,
 }
@@ -50,6 +51,12 @@ impl<'a> RenderPass<'a> {
             })
             .collect::<Result<Vec<(PageSummary, Value)>>>()?;
         let unfiltered = Arc::new(summaries.iter().map(|(_, value)| value.clone()).collect());
+        let by_out_path = site
+            .pages
+            .iter()
+            .zip(&summaries)
+            .map(|(page, (_, value))| (page.out_path.clone(), value.clone()))
+            .collect();
 
         Ok(Self {
             config,
@@ -57,12 +64,29 @@ impl<'a> RenderPass<'a> {
             mode,
             base: create_base_context(mode, config, site),
             summaries,
+            by_out_path,
             visible: RefCell::default(),
             unfiltered,
         })
     }
 
     pub fn visible_pages(&self, page: &Content) -> Result<Arc<Vec<Value>>> {
+        if let Some(generated) = &page.generated {
+            let pages = generated
+                .pages
+                .iter()
+                .map(|out_path| {
+                    self.by_out_path.get(out_path).cloned().ok_or_else(|| {
+                        anyhow!(
+                            "each returned a page that does not exist: {}",
+                            out_path.display()
+                        )
+                    })
+                })
+                .collect::<Result<Vec<Value>>>()?;
+            return Ok(Arc::new(pages));
+        }
+
         let Some(id) = page.output else {
             return Ok(self.unfiltered.clone());
         };
