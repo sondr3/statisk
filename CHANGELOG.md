@@ -120,8 +120,8 @@ Bug fix for XML minification.
 
 ### Commits
 
-- [[`cd37709`](https://github.com/sondr3/statisk)] Don't minify XML, not actually supported
-- [[`a6140d8`](https://github.com/sondr3/statisk)] Make CI manually callable
+- [[`cd37709`](https://github.com/sondr3/statisk/commit/cd37709)] Don't minify XML, not actually supported
+- [[`a6140d8`](https://github.com/sondr3/statisk/commit/a6140d8)] Make CI manually callable
 
 ## v0.2.5
 
@@ -157,8 +157,8 @@ Fix 404 redirects not working with serve command, remove stray logging.
 
 ### Commits
 
-- [[`fa1bfee`](https://github.com/sondr3/statisk)] Fix 404 pointing to the wrong file
-- [[`857d1c4`](https://github.com/sondr3/statisk)] Remove stray dbg!
+- [[`fa1bfee`](https://github.com/sondr3/statisk/commit/fa1bfee)] Fix 404 pointing to the wrong file
+- [[`857d1c4`](https://github.com/sondr3/statisk/commit/857d1c4)] Remove stray dbg!
 
 ## v0.2.3
 
