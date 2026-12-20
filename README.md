@@ -144,8 +144,7 @@ In Typst that is `extra: (repo: "...", language: "Rust")`. Templates read it as
 `extra.language`, or `page.extra.language` for an entry in `pages`, and filters
 in `statisk.lua` see `page.extra` and `page.draft` too.
 
-A Typst file in `content/` declares the same fields as metadata, and can import
-`_*.typ` files from its own directory:
+A Typst file in `content/` declares the same fields as metadata:
 
 ```typ
 #metadata((title: "About", description: "About me")) <frontmatter>
@@ -157,6 +156,30 @@ A Typst file in `content/` declares the same fields as metadata, and can import
 through the layout `templates/pages/[page].html`. Setting `layout = "post"`
 uses `templates/[post].html` instead. Two pages that would be written to the
 same path are an error.
+
+A Typst page can use any file in `content/`, by a path relative to itself or
+from the content directory with a leading `/`:
+
+```typ
+#import "/_shared/layout.typ": note
+#import "@preview/example:0.1.0": add
+
+#image("photo.png")
+#json("facts.json").answer
+```
+
+A page can also read the configuration through `sys.inputs`, which holds
+`config`, `data` and `is_dev` with the same values as in templates:
+
+```typ
+#let site = sys.inputs.config.site
+#link(site.url)[#site.title] has #sys.inputs.data.projects.len() projects.
+```
+
+Every `.typ` file is a page unless its name or one of its directories starts
+with `_`. Images are embedded in the page. Packages are loaded from the same
+places as the Typst CLI and downloaded from Typst Universe on first use.
+Changing a file in `content/` that is not a page rebuilds every Typst page.
 
 Templates whose name starts with `_` are partials for `extends` and `include`.
 

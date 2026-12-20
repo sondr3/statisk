@@ -1,75 +1,94 @@
 use std::{
-    collections::HashMap,
-    fs,
-    path::{Path, PathBuf},
+    any::Any,
+    io::{self, Read},
+    path::Path,
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
+use jiff::{
+    Timestamp,
+    tz::{Offset, TimeZone},
+};
 use typst::{
     Feature, Features, Library, LibraryExt, World, WorldExt,
-    diag::{FileError, FileResult, SourceDiagnostic, Warned},
-    foundations::{Bytes, Datetime, Duration, Label, Selector, Value},
+    diag::{FileResult, SourceDiagnostic, Warned},
+    foundations::{Bytes, Datetime, Dict, Duration, Label, Selector, Value},
     introspection::{Introspector, MetadataElem},
     syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot},
     text::{Font, FontBook},
     utils::{LazyHash, PicoStr},
 };
 use typst_html::{HtmlDocument, HtmlOptions};
+use typst_kit::{
+    downloader::Downloader,
+    files::{FileStore, FsRoot, SystemFiles},
+    packages::SystemPackages,
+};
 
-#[derive(Clone, Debug)]
-struct FileEntry {
-    bytes: Bytes,
-    source: Option<Source>,
+use crate::{build_mode::BuildMode, lua::LuaStatisk};
+
+#[derive(Clone, Default)]
+pub struct TypstInputs(Dict);
+
+impl TypstInputs {
+    pub fn new(config: &LuaStatisk, mode: BuildMode) -> Result<Self> {
+        let inputs = serde_json::json!({
+            "config": config,
+            "data": config.data,
+            "is_dev": mode == BuildMode::Normal,
+        });
+        let inputs =
+            serde_json::from_value(inputs).context("could not pass the configuration to Typst")?;
+        Ok(Self(inputs))
+    }
 }
 
-impl FileEntry {
-    fn new(bytes: Vec<u8>) -> Self {
-        Self {
-            bytes: Bytes::new(bytes),
-            source: None,
-        }
-    }
+struct PackageDownloader;
 
-    fn source(&mut self, id: FileId) -> FileResult<Source> {
-        let source = if let Some(source) = &self.source {
-            source
-        } else {
-            let contents = std::str::from_utf8(&self.bytes).map_err(|_| FileError::InvalidUtf8)?;
-            let contents = contents.trim_start_matches('\u{feff}');
-            let source = Source::new(id, contents.into());
-            self.source.insert(source)
-        };
-        Ok(source.clone())
+impl Downloader for PackageDownloader {
+    fn stream(&self, _: &dyn Any, url: &str) -> io::Result<(Option<usize>, Box<dyn Read>)> {
+        tracing::info!("downloading {url}");
+        let response = ureq::get(url)
+            .header("User-Agent", concat!("statisk/", env!("CARGO_PKG_VERSION")))
+            .call()
+            .map_err(|err| match err {
+                ureq::Error::StatusCode(404) => io::Error::new(io::ErrorKind::NotFound, err),
+                err => io::Error::other(err),
+            })?;
+
+        let body = response.into_body();
+        let length = body.content_length().and_then(|l| usize::try_from(l).ok());
+        Ok((length, Box::new(body.into_reader())))
     }
 }
 
 pub struct TypstContext {
     library: LazyHash<Library>,
+    book: LazyHash<FontBook>,
     source: Source,
-    files: HashMap<FileId, FileEntry>,
+    files: FileStore<SystemFiles>,
 }
 
 impl TypstContext {
-    fn new(source: &str, files: HashMap<FileId, FileEntry>) -> TypstContext {
+    fn new(input: &str, source: &Path, root: &Path, inputs: &TypstInputs) -> Result<Self> {
         let library = Library::builder()
+            .with_inputs(inputs.0.clone())
             .with_features(Features::from_iter(vec![Feature::Html]))
             .build();
 
-        TypstContext {
-            library: LazyHash::new(library),
-            source: Source::detached(source),
-            files,
-        }
-    }
+        let vpath = VirtualPath::virtualize(root, source)
+            .map_err(|err| anyhow!("{err}"))
+            .with_context(|| format!("{} is not inside {}", source.display(), root.display()))?;
+        let id = RootedPath::new(VirtualRoot::Project, vpath).intern();
+        let packages = SystemPackages::new(PackageDownloader);
+        let files = SystemFiles::new(FsRoot::new(root.to_path_buf()), packages);
 
-    fn sandbox_file(&self, id: FileId) -> FileResult<&FileEntry> {
-        if let Some(entry) = self.files.get(&id) {
-            Ok(entry)
-        } else {
-            Err(FileError::NotFound(PathBuf::from(
-                id.vpath().get_without_slash(),
-            )))
-        }
+        Ok(TypstContext {
+            library: LazyHash::new(library),
+            book: LazyHash::new(FontBook::new()),
+            source: Source::new(id, input.into()),
+            files: FileStore::new(files),
+        })
     }
 }
 
@@ -79,7 +98,7 @@ impl World for TypstContext {
     }
 
     fn book(&self) -> &LazyHash<FontBook> {
-        unimplemented!("Not used for HTML rendering")
+        &self.book
     }
 
     fn main(&self) -> FileId {
@@ -90,53 +109,47 @@ impl World for TypstContext {
         if id == self.source.id() {
             Ok(self.source.clone())
         } else {
-            self.sandbox_file(id)?.clone().source(id)
+            self.files.source(id)
         }
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
-        self.sandbox_file(id).map(|file| file.bytes.clone())
+        if id == self.source.id() {
+            Ok(Bytes::from_string(self.source.text().to_string()))
+        } else {
+            self.files.file(id)
+        }
     }
 
     fn font(&self, _index: usize) -> Option<Font> {
         None
     }
 
-    fn today(&self, _offset: Option<Duration>) -> Option<Datetime> {
-        None
+    fn today(&self, offset: Option<Duration>) -> Option<Datetime> {
+        let zone = match offset {
+            None => TimeZone::system(),
+            Some(offset) => {
+                let seconds = offset.seconds().trunc();
+                if !seconds.is_finite() || seconds.abs() > f64::from(i32::MAX) {
+                    return None;
+                }
+                #[allow(clippy::cast_possible_truncation)]
+                Offset::from_seconds(seconds as i32).ok()?.to_time_zone()
+            }
+        };
+
+        let date = Timestamp::now().to_zoned_datetime(zone).date();
+        Datetime::from_ymd(
+            date.year().into(),
+            date.month().try_into().ok()?,
+            date.day().try_into().ok()?,
+        )
     }
 }
 
 pub struct TypstPage {
     pub frontmatter: Value,
     pub html: String,
-}
-
-fn sibling_partials(source: &Path) -> Result<HashMap<FileId, FileEntry>> {
-    let mut files = HashMap::new();
-
-    if let Some(dir) = source.parent()
-        && let Ok(entries) = fs::read_dir(dir)
-    {
-        for entry in entries.flatten() {
-            let path = entry.path();
-
-            if let Some(filename) = path.file_name().and_then(|n| n.to_str())
-                && filename.starts_with('_')
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("typ"))
-                && let Ok(bytes) = fs::read(&path)
-            {
-                let vpath = VirtualPath::new(filename)?;
-                let file_id = FileId::new(RootedPath::new(VirtualRoot::Project, vpath));
-
-                files.insert(file_id, FileEntry::new(bytes));
-            }
-        }
-    }
-
-    Ok(files)
 }
 
 fn describe(world: &TypstContext, source: &Path, diagnostic: &SourceDiagnostic) -> String {
@@ -171,8 +184,13 @@ fn describe_all(world: &TypstContext, source: &Path, diagnostics: &[SourceDiagno
     descriptions.join("\n")
 }
 
-pub fn compile_typst(input: &str, source: &Path) -> Result<TypstPage> {
-    let world = TypstContext::new(input, sibling_partials(source)?);
+pub fn compile_typst(
+    input: &str,
+    source: &Path,
+    root: &Path,
+    inputs: &TypstInputs,
+) -> Result<TypstPage> {
+    let world = TypstContext::new(input, source, root, inputs)?;
     let Warned { output, warnings } = typst::compile::<HtmlDocument>(&world);
 
     for warning in warnings {
@@ -214,14 +232,20 @@ pub fn compile_typst(input: &str, source: &Path) -> Result<TypstPage> {
 mod tests {
     use std::path::Path;
 
-    use super::compile_typst;
+    use super::{TypstInputs, compile_typst};
 
     #[test]
     fn errors_name_the_file_line_and_column() {
         let source = "#metadata((title: \"A\")) <frontmatter>\n\n#missing";
-        let error = compile_typst(source, Path::new("/site/content/pages/a.typ"))
-            .err()
-            .unwrap();
+        let root = Path::new("/site/content");
+        let error = compile_typst(
+            source,
+            &root.join("pages/a.typ"),
+            root,
+            &TypstInputs::default(),
+        )
+        .err()
+        .unwrap();
         assert_eq!(error.to_string(), "a.typ:3:2: unknown variable: missing");
     }
 }

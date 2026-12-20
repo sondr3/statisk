@@ -9,7 +9,8 @@ use crate::{
     content::{Content, PageSummary},
     ignorer::StatiskIgnore,
     lua::{LuaConfig, LuaStatisk, OutputId},
-    templating::{is_page, is_partial},
+    templating::is_page,
+    typst::TypstInputs,
     watcher::{ChangeKind, ChangeSet},
 };
 
@@ -81,7 +82,9 @@ impl Site {
             .filter(|c| c.kind == ChangeKind::Content)
             .map(|c| paths.root.join(&c.path))
             .collect();
-        let all_content = changed_content.iter().any(|p| is_partial(p));
+        let all_content = changed_content
+            .iter()
+            .any(|p| !is_content_page(p, &paths.content));
         let dirty: HashSet<OutputId> = config
             .template_outputs()
             .filter(|(_, o)| changeset.paths().any(|p| o.globs.is_match(p)))
@@ -92,13 +95,14 @@ impl Site {
             None => all_content || changed_content.contains(&page.source),
         };
 
+        let inputs = TypstInputs::new(config, mode)?;
         let mut fresh = if all_content {
-            collect_content(paths)?
+            collect_content(paths, &inputs)?
         } else {
             changed_content
                 .iter()
-                .filter(|p| p.is_file())
-                .map(|p| Content::from_path(p, &paths.content))
+                .filter(|p| p.is_file() && is_content_page(p, &paths.content))
+                .map(|p| Content::from_path(p, &paths.content, &inputs))
                 .collect::<Result<Vec<_>>>()?
         };
         if !dirty.is_empty() {
@@ -223,7 +227,8 @@ fn drop_drafts(pages: &mut Vec<Content>, mode: BuildMode) {
 }
 
 fn collect_all_pages(config: &LuaStatisk, mode: BuildMode) -> Result<Vec<Content>> {
-    let mut pages = collect_content(&config.config)?;
+    let inputs = TypstInputs::new(config, mode)?;
+    let mut pages = collect_content(&config.config, &inputs)?;
     pages.extend(collect_pages(config)?);
     drop_drafts(&mut pages, mode);
     sort_pages(&mut pages);
@@ -251,10 +256,18 @@ fn collect_js(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
         .collect()
 }
 
-pub fn collect_content(paths: &LuaConfig) -> Result<Vec<Content>> {
+fn is_content_page(path: &Path, content: &Path) -> bool {
+    let relative = path.strip_prefix(content).unwrap_or(path);
+    path.extension().is_some_and(|ext| ext == "typ")
+        && !relative
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().starts_with('_'))
+}
+
+pub fn collect_content(paths: &LuaConfig, inputs: &TypstInputs) -> Result<Vec<Content>> {
     source_files(&paths.content)
-        .filter(|f| !is_partial(f))
-        .map(|f| Content::from_path(&f, &paths.content))
+        .filter(|f| is_content_page(f, &paths.content))
+        .map(|f| Content::from_path(&f, &paths.content, inputs))
         .collect()
 }
 
@@ -282,7 +295,7 @@ fn collect_pages_where(
             continue;
         }
 
-        let mut page = Content::from_path(&file, &paths.templates)?;
+        let mut page = Content::from_path(&file, &paths.templates, &TypstInputs::default())?;
         if let Some(out) = &output.out {
             if let Some(previous) = explicit_outs.insert(out, relative.to_path_buf()) {
                 bail!(
@@ -700,6 +713,113 @@ mod tests {
         assert!(feed.contains("[All:]"), "{feed}");
         let all = read("all/index.html");
         assert!(all.contains("[About:<h3>Hello, world!</h3>"), "{all}");
+    }
+
+    #[test]
+    fn typst_pages_load_files_from_the_content_directory() {
+        let scratch = Scratch::new();
+        scratch.write("content/_shared/names.typ", "#let name = \"shared\"");
+        scratch.write("content/pages/_local.typ", "#let local = \"local\"");
+        scratch.write("content/pages/facts.json", r#"{ "answer": 42 }"#);
+        scratch.write(
+            "content/pages/dot.svg",
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>"#,
+        );
+        scratch.write(
+            "content/pages/assets.typ",
+            "#metadata((title: \"Assets\")) <frontmatter>\n\
+             #import \"/_shared/names.typ\": name\n\
+             #import \"_local.typ\": local\n\
+             #name #local #json(\"facts.json\").answer\n\
+             #image(\"dot.svg\")\n\
+             #datetime.today().display(\"[year]\")",
+        );
+
+        let config = load_config(&scratch.root, OUTPUTS);
+        let site = Site::build(&config, BuildMode::Normal).unwrap();
+        assert_eq!(
+            out_paths(&site.pages),
+            paths(&[
+                "404.html",
+                "about/index.html",
+                "assets/index.html",
+                "index.html",
+                "other/index.html",
+                "sitemap.xml"
+            ])
+        );
+
+        let page = site
+            .pages
+            .iter()
+            .find(|p| p.out_path == Path::new("assets/index.html"))
+            .unwrap();
+        assert!(page.body.contains("shared local 42"), "{}", page.body);
+        assert!(
+            page.body.contains("src=\"data:image/svg+xml"),
+            "{}",
+            page.body
+        );
+        assert!(page.body.contains("<p>20"), "{}", page.body);
+
+        scratch.edit("content/pages/facts.json", "42", "43");
+        scratch.edit("content/_shared/names.typ", "shared", "common");
+        for (path, expected) in [
+            ("content/pages/facts.json", "common local 43"),
+            ("content/_shared/names.typ", "common local 43"),
+            ("content/pages/about.typ", "shared local 42"),
+        ] {
+            let (next, _) = site
+                .rebuild(
+                    &config,
+                    BuildMode::Normal,
+                    &change(path, ChangeKind::Content),
+                )
+                .unwrap();
+            let page = next
+                .pages
+                .iter()
+                .find(|p| p.out_path == Path::new("assets/index.html"))
+                .unwrap();
+            assert!(page.body.contains(expected), "{path}: {}", page.body);
+        }
+    }
+
+    #[test]
+    fn typst_pages_read_the_configuration_from_sys_inputs() {
+        let scratch = Scratch::new();
+        scratch.write(
+            "content/pages/inputs.typ",
+            "#metadata((title: \"Inputs\")) <frontmatter>\n\
+             #let inputs = sys.inputs\n\
+             #inputs.config.site.title, #inputs.data.projects.at(0).name, \
+             #inputs.data.count, #if inputs.is_dev [dev] else [production]",
+        );
+
+        let lua = create_lua_context(&scratch.root).unwrap();
+        let config: LuaStatisk = lua
+            .load(
+                r#"
+                return {
+                    site = { url = "https://www.example.org", title = "Example" },
+                    data = { count = 3, projects = { { name = "statisk" } } },
+                }"#,
+            )
+            .eval()
+            .unwrap();
+
+        for (mode, expected) in [
+            (BuildMode::Normal, "Example, statisk, 3, dev"),
+            (BuildMode::Optimized, "Example, statisk, 3, production"),
+        ] {
+            let site = Site::build(&config, mode).unwrap();
+            let page = site
+                .pages
+                .iter()
+                .find(|p| p.out_path == Path::new("inputs/index.html"))
+                .unwrap();
+            assert!(page.body.contains(expected), "{}", page.body);
+        }
     }
 
     #[test]

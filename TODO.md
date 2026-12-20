@@ -89,8 +89,9 @@ the minijinja and `ignore` sources; the binary was not run.
       loaded yet.
 - [x] **Feeds:** entries in `pages` carry the rendered `content` of Typst
       pages. A feed template has to watch the content itself.
-- [ ] **Typst assets:** only same-directory `_*.typ` files resolve, so there
-      are no images, subfolders or packages, and `datetime.today()` returns
-      none.
+- [x] **Typst assets:** pages can read any file in `content/`, including
+      images and subfolders, and import packages. `datetime.today()` works.
+      A page that only uses `today` is not rebuilt when the date changes.
+      `sys.inputs` holds `config`, `data` and `is_dev`.
 - [ ] **Smaller gaps:** pagination and taxonomies, configurable browser
       targets, source maps, and a `check` or `clean` command.

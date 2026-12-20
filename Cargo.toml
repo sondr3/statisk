@@ -46,6 +46,8 @@ tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "time"] }
 typst = "0.15.1"
 typst-html = "0.15.1"
+typst-kit = { version = "0.15.1", features = ["system-files"] }
+ureq = "3.6.0"
 url = { version = "2.5.9", features = ["serde"] }
 walkdir = "3.1.1"
 zstd = "0.14.5"

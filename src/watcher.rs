@@ -54,9 +54,17 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
         .is_some_and(|e| extensions.contains(&e))
 }
 
+fn is_content_asset(path: &Path) -> bool {
+    let is_temporary = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_none_or(|name| name.starts_with('.') || name.ends_with('~'));
+    !is_temporary && path.is_file()
+}
+
 fn hardcoded_kind(config: &LuaConfig, path: &Path) -> Option<ChangeKind> {
     if path.starts_with(&config.content) {
-        has_extension(path, &["typ"]).then_some(ChangeKind::Content)
+        (has_extension(path, &["typ"]) || is_content_asset(path)).then_some(ChangeKind::Content)
     } else if path.starts_with(&config.templates) {
         has_extension(path, &["html"]).then(|| {
             if is_page(path) {
@@ -290,6 +298,7 @@ mod tests {
             ("templates/sitemap.xml", None),
             ("statisk.lua", Some(ChangeKind::Config)),
             ("content/statisk.lua", None),
+            ("content/pages/missing.png", None),
             ("/elsewhere/css/styles.css", None),
         ] {
             assert_eq!(kind(Path::new("/site"), &[], path), expected, "{path}");

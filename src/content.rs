@@ -18,7 +18,7 @@ use crate::{
     lua::{LuaStatisk, OutputId},
     render::RenderPass,
     templating::{TemplatePath, TrackedPages},
-    typst::compile_typst,
+    typst::{TypstInputs, compile_typst},
     utils::{split_frontmatter, unprefixed_parent},
 };
 
@@ -107,18 +107,18 @@ impl Content {
         })
     }
 
-    pub fn from_path(path: &Path, root: &Path) -> Result<Self> {
-        Self::load(path, root).with_context(|| format!("failed to load {}", path.display()))
+    pub fn from_path(path: &Path, root: &Path, inputs: &TypstInputs) -> Result<Self> {
+        Self::load(path, root, inputs).with_context(|| format!("failed to load {}", path.display()))
     }
 
-    fn load(path: &Path, root: &Path) -> Result<Self> {
+    fn load(path: &Path, root: &Path, inputs: &TypstInputs) -> Result<Self> {
         let kind = ContentType::from_ext(path)?;
         let file = std::fs::read_to_string(path)?;
         let stem = path.file_stem().unwrap().to_string_lossy();
         let stem = stem.as_ref();
 
         let (frontmatter, body): (Frontmatter, String) = if kind == ContentType::Typst {
-            let page = compile_typst(&file, path)?;
+            let page = compile_typst(&file, path, root, inputs)?;
             let json = serde_json::to_value(page.frontmatter)?;
             let fm: Frontmatter = serde_json::from_value(json)?;
             (fm, page.html)
