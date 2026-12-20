@@ -107,59 +107,12 @@ impl World for TypstContext {
     }
 }
 
-pub fn typst_frontmatter(input: &str, source: &Path) -> Result<Value> {
-    // Load all _*.typ files from the source directory
-    let mut files = HashMap::new();
-
-    if let Some(dir) = source.parent()
-        && let Ok(entries) = fs::read_dir(dir)
-    {
-        for entry in entries.flatten() {
-            let path = entry.path();
-
-            // Check if file starts with _ and ends with .typ
-            if let Some(filename) = path.file_name().and_then(|n| n.to_str())
-                && filename.starts_with('_')
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("typ"))
-            {
-                // Read file contents
-                if let Ok(bytes) = fs::read(&path) {
-                    // Create a virtual path relative to the source directory
-                    let vpath = VirtualPath::new(filename)?;
-                    let file_id = FileId::new(RootedPath::new(VirtualRoot::Project, vpath));
-
-                    files.insert(file_id, FileEntry::new(bytes));
-                }
-            }
-        }
-    }
-
-    let world = TypstContext::new(input, files);
-    let doc = typst::compile::<HtmlDocument>(&world)
-        .output
-        .map_err(|errs| anyhow!("failed to compile Typst document: {errs:?}"))?;
-
-    let label = Label::new(PicoStr::intern("frontmatter"))
-        .ok_or_else(|| anyhow!("could not intern frontmatter label"))?;
-    let selector = Selector::Label(label);
-    let elem = doc
-        .introspector()
-        .query_first(&selector)
-        .ok_or_else(|| anyhow!("missing frontmatter"))?;
-
-    let value = elem
-        .to_packed::<MetadataElem>()
-        .ok_or_else(|| anyhow!("not a metadata element"))?
-        .value
-        .clone();
-
-    Ok(value)
+pub struct TypstPage {
+    pub frontmatter: Value,
+    pub html: String,
 }
 
-pub fn render_typst(input: &str, source: &Path) -> Result<String> {
-    // Load all _*.typ files from the source directory
+fn sibling_partials(source: &Path) -> Result<HashMap<FileId, FileEntry>> {
     let mut files = HashMap::new();
 
     if let Some(dir) = source.parent()
@@ -168,26 +121,26 @@ pub fn render_typst(input: &str, source: &Path) -> Result<String> {
         for entry in entries.flatten() {
             let path = entry.path();
 
-            // Check if file starts with _ and ends with .typ
             if let Some(filename) = path.file_name().and_then(|n| n.to_str())
                 && filename.starts_with('_')
                 && path
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("typ"))
+                && let Ok(bytes) = fs::read(&path)
             {
-                // Read file contents
-                if let Ok(bytes) = fs::read(&path) {
-                    // Create a virtual path relative to the source directory
-                    let vpath = VirtualPath::new(filename)?;
-                    let file_id = FileId::new(RootedPath::new(VirtualRoot::Project, vpath));
+                let vpath = VirtualPath::new(filename)?;
+                let file_id = FileId::new(RootedPath::new(VirtualRoot::Project, vpath));
 
-                    files.insert(file_id, FileEntry::new(bytes));
-                }
+                files.insert(file_id, FileEntry::new(bytes));
             }
         }
     }
 
-    let world = TypstContext::new(input, files);
+    Ok(files)
+}
+
+pub fn compile_typst(input: &str, source: &Path) -> Result<TypstPage> {
+    let world = TypstContext::new(input, sibling_partials(source)?);
     let Warned { output, warnings } = typst::compile::<HtmlDocument>(&world);
 
     for warning in warnings {
@@ -196,15 +149,21 @@ pub fn render_typst(input: &str, source: &Path) -> Result<String> {
         }
     }
 
-    let output = match output {
-        Ok(output) => output,
-        Err(err) => anyhow::bail!("Failed to compile Typst document: {err:?}"),
-    };
+    let doc = output.map_err(|errs| anyhow!("failed to compile Typst document: {errs:?}"))?;
 
-    let result = match typst_html::html(&output, &HtmlOptions::default()) {
-        Ok(res) => res,
-        Err(err) => anyhow::bail!("Failed to render Typst document: {err:?}"),
-    };
+    let label = Label::new(PicoStr::intern("frontmatter"))
+        .ok_or_else(|| anyhow!("could not intern frontmatter label"))?;
+    let frontmatter = doc
+        .introspector()
+        .query_first(&Selector::Label(label))
+        .ok_or_else(|| anyhow!("missing frontmatter"))?
+        .to_packed::<MetadataElem>()
+        .ok_or_else(|| anyhow!("not a metadata element"))?
+        .value
+        .clone();
+
+    let result = typst_html::html(&doc, &HtmlOptions::default())
+        .map_err(|errs| anyhow!("failed to render Typst document: {errs:?}"))?;
 
     let start = result
         .find("<body>")
@@ -213,6 +172,8 @@ pub fn render_typst(input: &str, source: &Path) -> Result<String> {
         .rfind("</body>")
         .ok_or_else(|| anyhow!("no </body> in Typst output"))?;
 
-    let result = result[start + 6..end].to_string();
-    Ok(result)
+    Ok(TypstPage {
+        frontmatter,
+        html: result[start + 6..end].to_string(),
+    })
 }

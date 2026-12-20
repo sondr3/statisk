@@ -34,7 +34,7 @@ use crate::{
     cli::{Cmds, Options, print_completion},
     events::Event,
     lua::{LuaStatisk, create_lua_context},
-    render::{render_pages, render_site},
+    render::{render_rebuild, render_site},
     site::{Render, Site},
     templating::Templates,
     watcher::{ChangeKind, ChangeSet, watcher},
@@ -51,17 +51,13 @@ fn rebuild_and_render(
         templates.reload(&config.config.templates)?;
     }
 
-    let (mut next, render) = site.rebuild(config, mode, changeset)?;
-    match render {
-        Render::Everything => {
-            tracing::debug!("rendering everything");
-            render_site(config, templates, mode, &mut next)?;
-        }
-        Render::Pages { out_paths, stale } => {
-            tracing::debug!("rendering {out_paths:?}, removing {stale:?}");
-            render_pages(config, templates, mode, &mut next, &out_paths, &stale)?;
-        }
+    let (mut next, rebuild) = site.rebuild(config, mode, changeset)?;
+    match &rebuild.pages {
+        Render::Everything => tracing::debug!("rendering everything"),
+        Render::Pages(out_paths) => tracing::debug!("rendering {out_paths:?}"),
     }
+    tracing::debug!("removing {:?}", rebuild.stale);
+    render_rebuild(config, templates, mode, &mut next, &rebuild)?;
     Ok(next)
 }
 

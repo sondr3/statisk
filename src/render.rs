@@ -1,18 +1,87 @@
-use std::path::{Path, PathBuf};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use ahash::HashSet;
-use anyhow::Result;
+use ahash::{HashMap, HashSet};
+use anyhow::{Result, anyhow};
+use minijinja::{Value, value::Serde};
 
 use crate::{
     asset::{Asset, PublicFile},
     build_mode::BuildMode,
-    content::{Content, ContentType},
-    lua::LuaStatisk,
+    content::{Content, ContentType, PageSummary},
+    lua::{LuaStatisk, OutputId},
     minify::{self},
-    site::Site,
-    templating::Templates,
+    site::{Rebuild, Render, Site},
+    templating::{Templates, create_base_context},
     utils::{copy_file, write_file},
 };
+
+pub struct RenderPass<'a> {
+    pub config: &'a LuaStatisk,
+    pub templates: &'a Templates,
+    pub mode: BuildMode,
+    pub base: Value,
+    summaries: Vec<(PageSummary, Value)>,
+    visible: RefCell<HashMap<OutputId, Arc<Vec<Value>>>>,
+    unfiltered: Arc<Vec<Value>>,
+}
+
+impl<'a> RenderPass<'a> {
+    pub fn new(
+        config: &'a LuaStatisk,
+        templates: &'a Templates,
+        mode: BuildMode,
+        site: &Site,
+    ) -> Result<Self> {
+        let summaries = site
+            .pages
+            .iter()
+            .map(|page| {
+                let summary = page.summary(config)?;
+                let value = Serde(&summary).into();
+                Ok((summary, value))
+            })
+            .collect::<Result<Vec<(PageSummary, Value)>>>()?;
+        let unfiltered = Arc::new(summaries.iter().map(|(_, value)| value.clone()).collect());
+
+        Ok(Self {
+            config,
+            templates,
+            mode,
+            base: create_base_context(mode, config, site),
+            summaries,
+            visible: RefCell::default(),
+            unfiltered,
+        })
+    }
+
+    pub fn visible_pages(&self, page: &Content) -> Result<Arc<Vec<Value>>> {
+        let Some(id) = page.output else {
+            return Ok(self.unfiltered.clone());
+        };
+        if let Some(pages) = self.visible.borrow().get(&id) {
+            return Ok(pages.clone());
+        }
+
+        let output = self.config.output(id);
+        let mut pages = Vec::new();
+        for (summary, value) in &self.summaries {
+            let included = output
+                .includes(summary)
+                .map_err(|err| anyhow!("filter failed for {}: {err}", page.source.display()))?;
+            if included {
+                pages.push(value.clone());
+            }
+        }
+
+        let pages = Arc::new(pages);
+        self.visible.borrow_mut().insert(id, pages.clone());
+        Ok(pages)
+    }
+}
 
 pub fn render_site(
     config: &LuaStatisk,
@@ -25,60 +94,76 @@ pub fn render_site(
     copy_public_files(&config.config.out_dir, &site.public_files)?;
     write_assets(&config.config.out_dir, &site.assets)?;
 
-    let mut uses_pages = HashSet::default();
-    for page in &site.pages {
-        if write_page(config, mode, templates, site, page)? {
-            uses_pages.insert(page.out_path.clone());
-        }
-    }
+    let uses_pages = write_pages(config, templates, mode, site, |_| true)?;
     site.uses_pages = Some(uses_pages);
 
     Ok(())
 }
 
-pub fn render_pages(
+pub fn render_rebuild(
     config: &LuaStatisk,
     templates: &Templates,
     mode: BuildMode,
     site: &mut Site,
-    out_paths: &[PathBuf],
-    stale: &[PathBuf],
+    rebuild: &Rebuild,
 ) -> Result<()> {
-    let mut uses_pages = site.uses_pages.take().unwrap_or_default();
-    uses_pages.retain(|path| !out_paths.contains(path) && !stale.contains(path));
+    let out = &config.config.out_dir;
 
-    for page in site
-        .pages
-        .iter()
-        .filter(|p| out_paths.contains(&p.out_path))
-    {
-        if write_page(config, mode, templates, site, page)? {
-            uses_pages.insert(page.out_path.clone());
-        }
+    if rebuild.public {
+        copy_public_files(out, &site.public_files)?;
+    }
+    if rebuild.assets {
+        write_assets(out, &site.assets)?;
     }
 
-    for path in stale {
-        let file = config.config.out_dir.join(path);
+    let uses_pages = match &rebuild.pages {
+        Render::Everything => write_pages(config, templates, mode, site, |_| true)?,
+        Render::Pages(out_paths) => {
+            let mut uses_pages = site.uses_pages.take().unwrap_or_default();
+            uses_pages.retain(|path| !out_paths.contains(path) && !rebuild.stale.contains(path));
+            if !out_paths.is_empty() {
+                uses_pages.extend(write_pages(config, templates, mode, site, |page| {
+                    out_paths.contains(&page.out_path)
+                })?);
+            }
+            uses_pages
+        }
+    };
+    site.uses_pages = Some(uses_pages);
+
+    for path in &rebuild.stale {
+        let file = out.join(path);
         if file.exists() {
             std::fs::remove_file(file)?;
         }
     }
-    site.uses_pages = Some(uses_pages);
 
     Ok(())
 }
 
-fn write_page(
+fn write_pages(
     config: &LuaStatisk,
-    mode: BuildMode,
     templates: &Templates,
+    mode: BuildMode,
     site: &Site,
-    page: &Content,
-) -> Result<bool> {
-    let rendered = page.render(mode, templates, site, config)?;
+    include: impl Fn(&Content) -> bool,
+) -> Result<HashSet<PathBuf>> {
+    let pass = RenderPass::new(config, templates, mode, site)?;
+    let mut uses_pages = HashSet::default();
+    for page in site.pages.iter().filter(|page| include(page)) {
+        if write_page(&pass, page)? {
+            uses_pages.insert(page.out_path.clone());
+        }
+    }
+
+    Ok(uses_pages)
+}
+
+fn write_page(pass: &RenderPass, page: &Content) -> Result<bool> {
+    let rendered = page.render(pass)?;
     write_file(
-        &config.config.out_dir.join(&page.out_path),
-        match (mode, page.kind) {
+        &pass.config.config.out_dir.join(&page.out_path),
+        match (pass.mode, page.kind) {
             (BuildMode::Optimized, ContentType::HTML | ContentType::Typst) => {
                 minify::html(&rendered.output)
             }

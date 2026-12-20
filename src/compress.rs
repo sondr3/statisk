@@ -1,42 +1,52 @@
-use std::{io::prelude::*, path::Path};
+use std::{
+    io::prelude::*,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result};
 use brotli::{CompressorWriter, enc::BrotliEncoderParams};
 use flate2::{Compression, write::GzEncoder};
+use rayon::prelude::*;
 
 use crate::{ignorer::StatiskIgnore, utils::append_extension};
 
-const VALID_EXTENSIONS: [&str; 15] = [
-    "html", "css", "js", "xml", "css", "cjs", "mjs", "json", "txt", "svg", "map", "ttf", "otf",
-    "woff2", "eot",
+const VALID_EXTENSIONS: [&str; 13] = [
+    "html", "css", "js", "xml", "cjs", "mjs", "json", "txt", "svg", "map", "ttf", "otf", "eot",
 ];
 
 pub fn folder(folder: &Path) -> Result<()> {
-    StatiskIgnore::walk_dir(folder)
+    let files: Vec<PathBuf> = StatiskIgnore::walk_dir(folder)
         .filter(|f| is_compressible(f))
-        .try_for_each(|f| {
-            let content = std::fs::read(&f)?;
-            let gzip = append_extension(&f, "gz");
+        .collect();
 
-            let mut gzip_encoder = GzEncoder::new(Vec::new(), Compression::best());
-            gzip_encoder.write_all(&content)?;
-            let gzipped = gzip_encoder.finish()?;
+    files.par_iter().try_for_each(|f| compress(f))
+}
 
-            let brotli = append_extension(&f, "br");
-            let brotli_params = BrotliEncoderParams::default();
-            let mut brotli_encoder =
-                CompressorWriter::with_params(Vec::new(), 4096, &brotli_params);
-            brotli_encoder.write_all(&content)?;
+fn compress(path: &Path) -> Result<()> {
+    let content = std::fs::read(path)?;
 
-            let zstd = append_extension(&f, "zst");
-            let mut zstd_encoder = zstd::stream::Encoder::new(Vec::new(), 19).unwrap();
-            zstd_encoder.write_all(&content)?;
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::best());
+    gzip.write_all(&content)?;
+    write_if_smaller(path, "gz", &content, &gzip.finish()?)?;
 
-            std::fs::write(gzip, gzipped).context("Failed to write gzipped file")?;
-            std::fs::write(brotli, brotli_encoder.into_inner())
-                .context("Failed to write brotli file")?;
-            std::fs::write(zstd, zstd_encoder.finish()?).context("failed to write zstd file")
-        })
+    let params = BrotliEncoderParams::default();
+    let mut brotli = CompressorWriter::with_params(Vec::new(), 4096, &params);
+    brotli.write_all(&content)?;
+    write_if_smaller(path, "br", &content, &brotli.into_inner())?;
+
+    let mut zstd = zstd::stream::Encoder::new(Vec::new(), 19)?;
+    zstd.write_all(&content)?;
+    write_if_smaller(path, "zst", &content, &zstd.finish()?)
+}
+
+fn write_if_smaller(path: &Path, extension: &str, content: &[u8], compressed: &[u8]) -> Result<()> {
+    if compressed.len() >= content.len() {
+        return Ok(());
+    }
+
+    let target = append_extension(path, extension);
+    std::fs::write(&target, compressed)
+        .with_context(|| format!("failed to write {}", target.display()))
 }
 
 fn is_compressible(path: &Path) -> bool {

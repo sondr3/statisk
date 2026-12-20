@@ -138,6 +138,37 @@ impl Fingerprints {
     }
 }
 
+pub fn watch_roots(config: &LuaStatisk) -> Vec<PathBuf> {
+    let paths = &config.config;
+    let directories = [
+        &paths.content,
+        &paths.templates,
+        &paths.css,
+        &paths.js,
+        &paths.public,
+    ];
+    let bases = config
+        .outputs
+        .iter()
+        .flat_map(|o| o.watch_bases.iter().map(|base| paths.root.join(base)));
+
+    let mut roots: Vec<PathBuf> = directories
+        .into_iter()
+        .cloned()
+        .chain(bases)
+        .filter(|path| path.is_dir())
+        .collect();
+    roots.sort();
+    roots.dedup();
+
+    let all = roots.clone();
+    roots.retain(|root| {
+        !all.iter()
+            .any(|other| other != root && root.starts_with(other))
+    });
+    roots
+}
+
 pub fn watcher(
     config: &LuaStatisk,
 ) -> Result<(
@@ -179,7 +210,13 @@ pub fn watcher(
             Err(errs) => tracing::error!("watcher error: {errs:?}"),
         },
     )?;
-    debouncer.watch(&root, RecursiveMode::Recursive)?;
+    let roots = watch_roots(config);
+    if !roots.contains(&root) {
+        debouncer.watch(&root, RecursiveMode::NonRecursive)?;
+    }
+    for directory in &roots {
+        debouncer.watch(directory, RecursiveMode::Recursive)?;
+    }
     Ok((debouncer, rx))
 }
 
@@ -189,8 +226,11 @@ mod tests {
 
     use globset::{Glob, GlobSet, GlobSetBuilder};
 
-    use super::{ChangeKind, Fingerprints, classify};
-    use crate::{ignorer::StatiskIgnore, lua::LuaConfig};
+    use super::{ChangeKind, Fingerprints, classify, watch_roots};
+    use crate::{
+        ignorer::StatiskIgnore,
+        lua::{LuaConfig, LuaStatisk, create_lua_context},
+    };
 
     fn config(root: &Path) -> LuaConfig {
         LuaConfig {
@@ -246,6 +286,43 @@ mod tests {
         ] {
             assert_eq!(kind(Path::new("/site"), &watched, path), expected, "{path}");
         }
+    }
+
+    #[test]
+    fn only_source_directories_and_glob_bases_are_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for directory in ["templates", "content/pages", "data/posts", "node_modules"] {
+            std::fs::create_dir_all(root.join(directory)).unwrap();
+        }
+
+        let roots = |outputs: &str| {
+            let lua = create_lua_context(root).unwrap();
+            let config: LuaStatisk = lua
+                .load(format!(
+                    r#"
+                    local statisk = require("statisk")
+                    return {{
+                        site = {{ url = "https://www.example.org", title = "Example" }},
+                        outputs = {{ {outputs} }},
+                    }}"#
+                ))
+                .eval()
+                .unwrap();
+            watch_roots(&config)
+        };
+
+        assert_eq!(
+            roots(
+                r#"statisk.template("index.html"):watch("data/posts/*.json"), statisk.copy("CNAME")"#
+            ),
+            [
+                root.join("content"),
+                root.join("data/posts"),
+                root.join("templates")
+            ]
+        );
+        assert_eq!(roots(r#"statisk.copy("**/*.pdf")"#), [root.to_path_buf()]);
     }
 
     #[test]

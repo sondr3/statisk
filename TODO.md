@@ -38,26 +38,25 @@ the minijinja and `ignore` sources; the binary was not run.
 
 ## Performance
 
-- [ ] **Typst compiles twice per page.** It runs once for frontmatter and once
-      for HTML, each time re-reading the `_*.typ` siblings from disk. Compile
-      once, take both from the same `HtmlDocument` and cache the HTML on
-      `Content`. A layout-only change would then need no Typst work.
-- [ ] **Every CSS/JS body goes into every page context.**
-      `assets => Serde(&site.assets)` serializes `content` too
-      (`src/templating.rs:111`). Skip that field.
-- [ ] **Page lists are O(n²).** `visible_pages` rebuilds every summary and
-      calls the Lua filter for every page, per page rendered. Compute summaries
-      once per pass and cache the filtered list per output.
-- [ ] **Dev rebuilds do too much.** Any CSS, JS, content or public change wipes
-      `_dist` and re-renders everything (`create_dest` in `render_site`). In
-      dev, asset names are unhashed, so a CSS edit only needs the asset
-      rewritten. The wipe also leaves a window where the browser can get 404s.
-- [ ] **Compression is sequential.** Three codecs at max level per file;
-      `rayon` would parallelize it trivially. It also recompresses `woff2`,
-      lists `css` twice, and keeps outputs that are larger than the source.
-- [ ] **The watcher covers the whole root.** That includes `_dist`, `.git` and
-      `node_modules`; watching only the configured directories and glob bases
-      is cheaper.
+- [x] **Typst compiles twice per page.** Each document compiles once, giving
+      both frontmatter and HTML, and the HTML is cached on `Content`. In dev a
+      content change recompiles only the changed files (all of them when a
+      `_*.typ` partial changes), and a layout change recompiles nothing.
+- [x] **Every CSS/JS body goes into every page context.** `Asset::content` is
+      no longer serialized, and the shared context is built once per render
+      pass.
+- [x] **Page lists are O(n²).** `RenderPass` computes the summaries once and
+      caches the filtered list per output.
+- [x] **Dev rebuilds do too much.** `_dist` is only wiped by the initial build.
+      A rebuild writes assets, public files and pages only when they changed,
+      and removes outputs whose source is gone.
+- [x] **Compression is sequential.** Files are compressed in parallel with
+      `rayon`; `woff2` and the duplicate `css` are gone, and a compressed file
+      is only written when it is smaller than the source.
+- [x] **The watcher covers the whole root.** Only the source directories and
+      the base directories of output globs are watched recursively, plus the
+      root itself non-recursively. A directory created after startup is not
+      picked up until the config reloads or statisk restarts.
 
 ## Ergonomics
 

@@ -3,7 +3,7 @@ use std::{
     sync::atomic::Ordering,
 };
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use jiff::civil::Date;
 use minijinja::{
     context,
@@ -14,12 +14,11 @@ use serde::Serialize;
 use url::Url;
 
 use crate::{
-    BuildMode,
     frontmatter::Frontmatter,
     lua::{LuaStatisk, OutputId},
-    site::Site,
-    templating::{TemplatePath, Templates, TrackedPages, create_base_context},
-    typst::{render_typst, typst_frontmatter},
+    render::RenderPass,
+    templating::{TemplatePath, TrackedPages},
+    typst::compile_typst,
     utils::{split_frontmatter, unprefixed_parent},
 };
 
@@ -104,35 +103,16 @@ impl Content {
         })
     }
 
-    fn visible_pages(&self, site: &Site, config: &LuaStatisk) -> Result<Vec<PageSummary>> {
-        let output = self.output.map(|id| config.output(id));
-        let mut pages = Vec::new();
-        for page in &site.pages {
-            let summary = page.summary(config)?;
-            let included = match output {
-                Some(output) => output
-                    .includes(&summary)
-                    .map_err(|err| anyhow!("filter failed for {}: {err}", self.source.display()))?,
-                None => true,
-            };
-            if included {
-                pages.push(summary);
-            }
-        }
-
-        Ok(pages)
-    }
-
     pub fn from_path(path: &Path, root: &Path, kind: ContentType) -> Result<Self> {
         let file = std::fs::read_to_string(path)?;
         let stem = path.file_stem().unwrap().to_string_lossy();
         let stem = stem.as_ref();
 
         let (frontmatter, body): (Frontmatter, String) = if kind == ContentType::Typst {
-            let value = typst_frontmatter(&file, path)?;
-            let json = serde_json::to_value(value)?;
+            let page = compile_typst(&file, path)?;
+            let json = serde_json::to_value(page.frontmatter)?;
             let fm: Frontmatter = serde_json::from_value(json)?;
-            (fm, file.clone())
+            (fm, page.html)
         } else {
             let (frontmatter, body) = split_frontmatter(&file);
             let frontmatter = match (kind, frontmatter) {
@@ -176,31 +156,24 @@ impl Content {
         self.out_path = out_path;
     }
 
-    pub fn render(
-        &self,
-        mode: BuildMode,
-        templates: &Templates,
-        site: &Site,
-        config: &LuaStatisk,
-    ) -> Result<Rendered> {
+    pub fn render(&self, pass: &RenderPass) -> Result<Rendered> {
         if self.kind == ContentType::Unknown {
             bail!("Cannot render unknown files");
         }
 
-        let (pages, used) = TrackedPages::wrap(&self.visible_pages(site, config)?);
-        let base_context = create_base_context(mode, config, site, &pages);
-        let context = self.context(config)?;
-        let context = context! { ..base_context, ..context };
+        let (pages, used) = TrackedPages::wrap(pass.visible_pages(self)?);
+        let context = context! { ..pass.base.clone(), ..self.context(pass.config)? };
+        let context = context! { pages => pages, ..context };
 
         let output = if self.kind == ContentType::Typst {
-            templates.render_template(&self.layout(), context)?
+            pass.templates.render_template(&self.layout(), context)?
         } else {
             let name = self
                 .source
-                .strip_prefix(&config.config.templates)
+                .strip_prefix(&pass.config.config.templates)
                 .unwrap_or(&self.source)
                 .to_string_lossy();
-            templates.render_named(&name, &self.body, context)?
+            pass.templates.render_named(&name, &self.body, context)?
         };
 
         Ok(Rendered {
@@ -217,10 +190,7 @@ impl Content {
     }
 
     pub fn context(&self, config: &LuaStatisk) -> Result<Value> {
-        let content = match self.kind {
-            ContentType::Typst => render_typst(&self.body, &self.source),
-            _ => Ok(self.body.clone()),
-        }?;
+        let content = self.body.clone();
         let frontmatter_context = self.frontmatter.to_context();
 
         Ok(context! {

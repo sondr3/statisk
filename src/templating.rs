@@ -18,7 +18,6 @@ use minijinja_contrib::add_to_environment;
 
 use crate::{
     build_mode::BuildMode,
-    content::PageSummary,
     lua::LuaStatisk,
     site::Site,
     utils::{find_files, is_file, unprefixed_parent},
@@ -67,15 +66,15 @@ pub struct Templates {
 
 #[derive(Debug)]
 pub struct TrackedPages {
-    pages: Vec<Value>,
+    pages: Arc<Vec<Value>>,
     used: Arc<AtomicBool>,
 }
 
 impl TrackedPages {
-    pub fn wrap(pages: &[PageSummary]) -> (Value, Arc<AtomicBool>) {
+    pub fn wrap(pages: Arc<Vec<Value>>) -> (Value, Arc<AtomicBool>) {
         let used = Arc::new(AtomicBool::new(false));
         let tracked = TrackedPages {
-            pages: pages.iter().map(|page| Serde(page).into()).collect(),
+            pages,
             used: used.clone(),
         };
         (Value::from_object(tracked), used)
@@ -98,18 +97,12 @@ impl Object for TrackedPages {
     }
 }
 
-pub fn create_base_context(
-    mode: BuildMode,
-    config: &LuaStatisk,
-    site: &Site,
-    pages: &Value,
-) -> Value {
+pub fn create_base_context(mode: BuildMode, config: &LuaStatisk, site: &Site) -> Value {
     context! {
         mode => Serde(mode),
         is_dev => matches!(mode, BuildMode::Normal),
         assets => Serde(&site.assets),
         config => Serde(config),
-        pages => pages,
     }
 }
 
@@ -192,14 +185,17 @@ impl Templates {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, sync::atomic::Ordering};
+    use std::{
+        path::Path,
+        sync::{Arc, atomic::Ordering},
+    };
 
     use minijinja::{Environment, Value, context};
 
     use super::{Templates, TrackedPages, is_page, is_partial, is_template};
 
     fn reads_pages(source: &str) -> bool {
-        let (pages, used) = TrackedPages::wrap(&[]);
+        let (pages, used) = TrackedPages::wrap(Arc::default());
         Environment::new()
             .render_str(source, context! { pages => pages, other => 1 })
             .unwrap();

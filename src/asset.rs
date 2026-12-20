@@ -25,6 +25,7 @@ pub struct PublicFile {
 pub struct Asset {
     pub source_name: String,
     pub build_path: PathBuf,
+    #[serde(skip)]
     pub content: String,
 }
 

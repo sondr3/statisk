@@ -17,10 +17,14 @@ pub const LIVERELOAD_JS: &str = include_str!("livereload.js");
 
 pub enum Render {
     Everything,
-    Pages {
-        out_paths: Vec<PathBuf>,
-        stale: Vec<PathBuf>,
-    },
+    Pages(Vec<PathBuf>),
+}
+
+pub struct Rebuild {
+    pub pages: Render,
+    pub assets: bool,
+    pub public: bool,
+    pub stale: Vec<PathBuf>,
 }
 
 pub struct Site {
@@ -44,17 +48,7 @@ impl Site {
         let paths = &config.config;
         let pages = collect_all_pages(config)?;
 
-        let mut assets = collect_css(paths, mode)?;
-        assets.extend(collect_js(paths, mode)?);
-
-        if mode == BuildMode::Normal {
-            assets.push(Asset {
-                source_name: "livereload.js".to_string(),
-                build_path: PathBuf::from("livereload.js"),
-                content: LIVERELOAD_JS.to_string(),
-            });
-        }
-
+        let assets = collect_assets(paths, mode)?;
         let public_files = collect_public_files(config)?;
 
         Ok(Self {
@@ -70,116 +64,136 @@ impl Site {
         config: &LuaStatisk,
         mode: BuildMode,
         changeset: &ChangeSet,
-    ) -> Result<(Site, Render)> {
+    ) -> Result<(Site, Rebuild)> {
         let paths = &config.config;
 
         let assets_changed = changeset.has(ChangeKind::JS) || changeset.has(ChangeKind::CSS);
-        let all_pages_changed =
-            changeset.has(ChangeKind::Content) || changeset.has(ChangeKind::Layout);
         let public_changed = changeset.has(ChangeKind::Public)
             || changeset
                 .paths()
                 .any(|p| config.copy_outputs().any(|o| o.source.is_match(p)));
 
-        if !assets_changed && !all_pages_changed && !public_changed {
-            return self.rebuild_outputs(config, changeset);
-        }
-
-        let pages_changed = all_pages_changed
-            || changeset.has(ChangeKind::Template)
-            || changeset.has(ChangeKind::Watched);
-
         let assets = if assets_changed {
-            let mut assets = collect_css(paths, mode)?;
-            assets.extend(collect_js(paths, mode)?);
-
-            if mode == BuildMode::Normal {
-                assets.push(Asset {
-                    source_name: "livereload.js".to_string(),
-                    build_path: PathBuf::from("livereload.js"),
-                    content: LIVERELOAD_JS.to_string(),
-                });
-            }
-
-            assets
+            collect_assets(paths, mode)?
         } else {
             self.assets.clone()
         };
-
-        let pages = if pages_changed {
-            collect_all_pages(config)?
-        } else {
-            self.pages.clone()
-        };
-
         let public_files = if public_changed {
             collect_public_files(config)?
         } else {
             self.public_files.clone()
         };
 
-        let site = Self {
-            pages,
-            assets,
-            public_files,
-            uses_pages: None,
-        };
-        Ok((site, Render::Everything))
-    }
-
-    fn rebuild_outputs(
-        &self,
-        config: &LuaStatisk,
-        changeset: &ChangeSet,
-    ) -> Result<(Site, Render)> {
+        let changed_content: Vec<PathBuf> = changeset
+            .0
+            .iter()
+            .filter(|c| c.kind == ChangeKind::Content)
+            .map(|c| paths.root.join(&c.path))
+            .collect();
+        let all_content = changed_content.iter().any(|p| is_partial(p));
         let dirty: HashSet<OutputId> = config
             .template_outputs()
             .filter(|(_, o)| changeset.paths().any(|p| o.globs.is_match(p)))
             .map(|(i, _)| i)
             .collect();
-        let is_dirty = |page: &Content| page.output.is_some_and(|o| dirty.contains(&o));
+        let is_replaced = |page: &Content| match page.output {
+            Some(output) => dirty.contains(&output),
+            None => all_content || changed_content.contains(&page.source),
+        };
 
-        let fresh = collect_pages_where(config, |output| dirty.contains(&output))?;
-        let out_paths: Vec<PathBuf> = fresh.iter().map(|p| p.out_path.clone()).collect();
-        let stale = self
-            .pages
-            .iter()
-            .filter(|p| is_dirty(p) && !out_paths.contains(&p.out_path))
-            .map(|p| p.out_path.clone())
-            .collect();
+        let mut fresh = if all_content {
+            collect_content(paths)?
+        } else {
+            changed_content
+                .iter()
+                .filter(|p| p.is_file())
+                .map(|p| Content::from_path(p, &paths.content, ContentType::from_ext(p)?))
+                .collect::<Result<Vec<_>>>()?
+        };
+        if !dirty.is_empty() {
+            fresh.extend(collect_pages_where(config, |output| {
+                dirty.contains(&output)
+            })?);
+        }
+        let mut out_paths: Vec<PathBuf> = fresh.iter().map(|p| p.out_path.clone()).collect();
 
         let mut pages: Vec<Content> = self
             .pages
             .iter()
-            .filter(|p| !is_dirty(p))
+            .filter(|p| !is_replaced(p))
             .cloned()
             .collect();
         pages.extend(fresh);
         sort_pages(&mut pages);
-        ensure_unique_out_paths(&pages, &config.config.root)?;
+        ensure_unique_out_paths(&pages, &paths.root)?;
 
-        let render = if summaries(&self.pages, config)? == summaries(&pages, config)? {
-            Render::Pages { out_paths, stale }
+        let render = if changeset.has(ChangeKind::Layout)
+            || asset_paths(&self.assets) != asset_paths(&assets)
+        {
+            Render::Everything
+        } else if summaries(&self.pages, config)? == summaries(&pages, config)? {
+            Render::Pages(out_paths)
         } else if let Some(uses_pages) = &self.uses_pages {
-            let mut out_paths = out_paths;
             for page in &pages {
                 if uses_pages.contains(&page.out_path) && !out_paths.contains(&page.out_path) {
                     out_paths.push(page.out_path.clone());
                 }
             }
-            Render::Pages { out_paths, stale }
+            Render::Pages(out_paths)
         } else {
             Render::Everything
         };
 
         let site = Self {
             pages,
-            assets: self.assets.clone(),
-            public_files: self.public_files.clone(),
+            assets,
+            public_files,
             uses_pages: self.uses_pages.clone(),
         };
-        Ok((site, render))
+        let written = site.out_files();
+        let stale = self
+            .out_files()
+            .into_iter()
+            .filter(|path| !written.contains(path))
+            .collect();
+
+        let rebuild = Rebuild {
+            pages: render,
+            assets: assets_changed,
+            public: public_changed,
+            stale,
+        };
+        Ok((site, rebuild))
     }
+
+    fn out_files(&self) -> HashSet<PathBuf> {
+        let pages = self.pages.iter().map(|p| p.out_path.clone());
+        let assets = self.assets.iter().map(|a| a.build_path.clone());
+        let public = self.public_files.iter().map(|f| f.dest.clone());
+        pages.chain(assets).chain(public).collect()
+    }
+}
+
+fn asset_paths(assets: &[Asset]) -> HashSet<(&str, &Path)> {
+    assets
+        .iter()
+        .map(|a| (a.source_name.as_str(), a.build_path.as_path()))
+        .collect()
+}
+
+fn collect_assets(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
+    let mut assets = collect_css(paths, mode)?;
+    assets.extend(collect_js(paths, mode)?);
+
+    if mode == BuildMode::Normal {
+        assets.push(Asset {
+            source_name: "livereload.js".to_string(),
+            build_path: PathBuf::from("livereload.js"),
+            content: LIVERELOAD_JS.to_string(),
+        });
+    }
+
+    Ok(assets)
 }
 
 fn summaries(pages: &[Content], config: &LuaStatisk) -> Result<Vec<PageSummary>> {
@@ -323,12 +337,12 @@ mod tests {
     use mlua::Lua;
     use tempfile::TempDir;
 
-    use super::{Render, Site, collect_pages};
+    use super::{Rebuild, Render, Site, collect_pages};
     use crate::{
         build_mode::BuildMode,
         content::Content,
         lua::{LuaStatisk, create_lua_context},
-        render::{render_pages, render_site},
+        render::{RenderPass, render_rebuild, render_site},
         templating::Templates,
         utils::{find_files, is_file},
         watcher::{Change, ChangeKind, ChangeSet},
@@ -429,14 +443,11 @@ mod tests {
         ChangeSet(std::iter::once(Change { path, kind }).collect())
     }
 
-    fn rendered(render: Render) -> Option<Vec<PathBuf>> {
-        match render {
+    fn rendered(rebuild: Rebuild) -> Option<Vec<PathBuf>> {
+        match rebuild.pages {
             Render::Everything => None,
-            Render::Pages {
-                mut out_paths,
-                stale,
-            } => {
-                assert_eq!(stale, paths(&[]));
+            Render::Pages(mut out_paths) => {
+                assert_eq!(rebuild.stale, paths(&[]));
                 out_paths.sort();
                 Some(out_paths)
             }
@@ -466,28 +477,20 @@ mod tests {
         }
 
         edit(&scratch);
-        let (mut next, render) = site
+        let (mut next, rebuild) = site
             .rebuild(
                 &config,
                 BuildMode::Normal,
                 &change(INDEX, ChangeKind::Template),
             )
             .unwrap();
-        if let Render::Pages { out_paths, stale } = &render {
-            render_pages(
-                &config,
-                &templates,
-                BuildMode::Normal,
-                &mut next,
-                out_paths,
-                stale,
-            )
-            .unwrap();
+        if matches!(rebuild.pages, Render::Pages(_)) {
+            render_rebuild(&config, &templates, BuildMode::Normal, &mut next, &rebuild).unwrap();
         }
 
         let mut uses_pages: Vec<_> = next.uses_pages.unwrap_or_default().into_iter().collect();
         uses_pages.sort();
-        (rendered(render), uses_pages)
+        (rendered(rebuild), uses_pages)
     }
 
     fn render(outputs: &str, out_path: &str) -> anyhow::Result<String> {
@@ -499,8 +502,8 @@ mod tests {
             .iter()
             .find(|p| p.out_path == Path::new(out_path))
             .unwrap();
-        page.render(BuildMode::Normal, &templates, &site, &config)
-            .map(|rendered| rendered.output)
+        let pass = RenderPass::new(&config, &templates, BuildMode::Normal, &site)?;
+        page.render(&pass).map(|rendered| rendered.output)
     }
 
     #[test]
@@ -618,14 +621,49 @@ mod tests {
                 Some(paths(&["sitemap.xml"])),
             ),
             ("other/file.txt", ChangeKind::Watched, Some(paths(&[]))),
-            ("fonts/inter.woff2", ChangeKind::Watched, None),
-            ("content/pages/about.typ", ChangeKind::Content, None),
+            ("fonts/inter.woff2", ChangeKind::Watched, Some(paths(&[]))),
+            (
+                "content/pages/about.typ",
+                ChangeKind::Content,
+                Some(paths(&["about/index.html", "sitemap.xml"])),
+            ),
             ("templates/_base.html", ChangeKind::Layout, None),
-            ("css/styles.css", ChangeKind::CSS, None),
-            ("public/robots.txt", ChangeKind::Public, None),
+            ("css/styles.css", ChangeKind::CSS, Some(paths(&[]))),
+            ("public/robots.txt", ChangeKind::Public, Some(paths(&[]))),
         ] {
             assert_eq!(rebuild(path, kind), expected, "{path}");
         }
+    }
+
+    #[test]
+    fn removed_sources_make_their_outputs_stale() {
+        let scratch = Scratch::new();
+        scratch.write("css/print.css", "");
+        let config = load_config(&scratch.root, OUTPUTS);
+        let site = Site::build(&config, BuildMode::Normal).unwrap();
+
+        std::fs::remove_file(scratch.root.join("content/pages/other.typ")).unwrap();
+        std::fs::remove_file(scratch.root.join("css/print.css")).unwrap();
+        let changes = [
+            ("content/pages/other.typ", ChangeKind::Content),
+            ("css/print.css", ChangeKind::CSS),
+        ];
+        let changeset = ChangeSet(
+            changes
+                .into_iter()
+                .map(|(path, kind)| Change {
+                    path: PathBuf::from(path),
+                    kind,
+                })
+                .collect(),
+        );
+        let (next, mut rebuild) = site
+            .rebuild(&config, BuildMode::Normal, &changeset)
+            .unwrap();
+
+        rebuild.stale.sort();
+        assert_eq!(rebuild.stale, paths(&["other/index.html", "print.css"]));
+        assert_eq!(next.pages.len(), site.pages.len() - 1);
     }
 
     #[test]

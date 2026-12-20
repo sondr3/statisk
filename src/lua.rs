@@ -199,6 +199,7 @@ pub struct Output {
     pub kind: OutputKind,
     pub source: GlobMatcher,
     pub base: PathBuf,
+    pub watch_bases: Vec<PathBuf>,
     pub globs: GlobSet,
     pub out: Option<String>,
     pub filter: Option<LuaFunction>,
@@ -248,8 +249,11 @@ impl OutputBuilder {
 
         let mut watcher = GlobSetBuilder::new();
         watcher.add(source.clone());
+        let mut watch_bases: Vec<PathBuf> = watch_base(&resolved).into_iter().collect();
         for watch_glob in &self.globs {
-            watcher.add(self.compile("watch", &resolve_path(None, watch_glob))?);
+            let watch_glob = resolve_path(None, watch_glob);
+            watcher.add(self.compile("watch", &watch_glob)?);
+            watch_bases.extend(watch_base(&watch_glob));
         }
 
         if let Some(out) = &self.out {
@@ -267,6 +271,7 @@ impl OutputBuilder {
             kind: self.kind,
             source: source.compile_matcher(),
             base: glob_base(&resolved),
+            watch_bases,
             globs: watcher.build().context("Failed to build glob set")?,
             out: self.out.clone(),
             filter: self.filter.clone(),
@@ -305,6 +310,12 @@ fn glob_base(glob: &str) -> PathBuf {
         .count();
     parts.truncate(literal.min(parts.len() - 1));
     parts.iter().collect()
+}
+
+fn watch_base(glob: &str) -> Option<PathBuf> {
+    let base = glob_base(glob);
+    let is_literal = !glob.contains(['*', '?', '[', '{']);
+    (!is_literal || base.components().next().is_some()).then_some(base)
 }
 
 fn resolve_path(base: Option<&Path>, glob: &str) -> String {
