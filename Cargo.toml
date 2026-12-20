@@ -22,6 +22,7 @@ globset = { version = "0.4.22", features = ["serde"] }
 ignore = "0.4.35"
 jiff = { version = "1.1.1", features = ["serde"] }
 lightningcss = { version = "1.0.0-alpha.72", default-features = false, features = ["browserslist", "bundler"] }
+lumis = "0.19"
 minijinja = { version = "3.1.0", features = ["preserve_order", "serde", "speedups"] }
 minijinja-contrib = { version = "3.1.0", features = ["datetime", "rand", "timezone", "unicode_wordwrap", "wordcount", "wordwrap"] }
 mlua = { version = "0.12.3", features = ["anyhow", "lua55", "macros", "mlua_derive", "serde", "vendored"] }

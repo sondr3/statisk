@@ -14,7 +14,7 @@ use mlua::{
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::{content::PageSummary, minify, utils::slugify};
+use crate::{content::PageSummary, highlight, minify, utils::slugify};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct LuaSiteConfig {
@@ -48,6 +48,14 @@ pub struct LuaConfig {
     pub content: PathBuf,
     pub browsers: Vec<String>,
     pub source_maps: bool,
+    pub highlight: HighlightConfig,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct HighlightConfig {
+    pub theme: Option<String>,
+    pub dark_theme: Option<String>,
 }
 
 impl FromLua for LuaConfig {
@@ -74,6 +82,7 @@ impl Default for LuaConfig {
             content: PathBuf::from("content/"),
             browsers: vec!["> .5% and last 5 versions".to_string()],
             source_maps: false,
+            highlight: HighlightConfig::default(),
         }
     }
 }
@@ -90,6 +99,7 @@ impl LuaConfig {
             content: root.join(self.content),
             browsers: self.browsers,
             source_maps: self.source_maps,
+            highlight: self.highlight,
         }
     }
 }
@@ -173,6 +183,7 @@ impl FromLua for LuaStatisk {
                     .map_err(|err| LuaError::runtime(format!("could not read config: {err}")))?,
             };
             minify::targets(&config.browsers)?;
+            highlight::stylesheet(&config.highlight)?;
 
             let outputs: Option<Vec<OutputBuilder>> = table.get("outputs")?;
             let outputs = outputs
@@ -551,6 +562,14 @@ mod tests {
             (r#"browsers = { "netscape 99" }"#, "invalid browsers"),
             (r#"browsers = "defaults""#, "could not read config"),
             (r#"source_maps = "yes""#, "could not read config"),
+            (
+                r#"highlight = { theme = "nope" }"#,
+                "unknown highlight theme nope",
+            ),
+            (
+                r#"highlight = { dark_theme = "github_dark" }"#,
+                "highlight.dark_theme needs highlight.theme",
+            ),
         ] {
             let error = load(&format!("config = {{ {config} }}")).unwrap_err();
             let message = format!("{:#}", anyhow::Error::from(error));

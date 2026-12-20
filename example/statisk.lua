@@ -15,6 +15,7 @@ M.config = {
     out_dir = "_dist",
     browsers = { "defaults" },
     source_maps = true,
+    highlight = { theme = "github_light", dark_theme = "github_dark" },
 }
 
 M.data = {

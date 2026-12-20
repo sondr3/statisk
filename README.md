@@ -99,6 +99,22 @@ two options for production builds:
   script, with the sources embedded, and links it from the asset. It is off by
   default.
 
+`config.highlight` picks the colours for highlighted code:
+
+```lua
+config = {
+    highlight = { theme = "github_light", dark_theme = "github_dark" },
+}
+```
+
+Code in Typst pages that names a language is highlighted with
+[Lumis](https://github.com/leandrocp/lumis), in blocks and inline
+(```` ```rust let answer = 42;``` ````). `theme` is the name of a Lumis theme
+and generates a `highlight.css` asset, linked with
+`get_asset('highlight.css')`. `dark_theme` is optional and applies inside
+an element with `data-theme="dark"`, such as `<html>`. Without `highlight` the code is still
+marked up, but no stylesheet is generated.
+
 Only what `outputs` lists is written:
 
 - `statisk.copy(glob)` copies files, relative to the site root. A file lands

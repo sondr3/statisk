@@ -14,7 +14,9 @@ expression: "build().read(\"feeds/posts.xml\")"
     <entry>
         <title>Typst pages</title>
         <link href="https:&#x2f;&#x2f;www.example.org&#x2f;typst-pages&#x2f;"/>
-        <content type="html">&lt;p&gt;Example site has 2 links by Test User and this is a production build.&lt;&#x2f;p&gt;</content>
+        <content type="html">&lt;p&gt;Example site has 2 links by Test User and this is a production build.&lt;&#x2f;p&gt;&lt;p&gt;Code is highlighted when it names a language, in blocks and inline, like &lt;code class=&quot;lumis&quot; data-lang=&quot;rust&quot;&gt;&lt;span class=&quot;l-keyword&quot;&gt;let&lt;&#x2f;span&gt; &lt;span class=&quot;l-variable&quot;&gt;answer&lt;&#x2f;span&gt; &lt;span class=&quot;l-operator&quot;&gt;=&lt;&#x2f;span&gt; &lt;span class=&quot;l-number&quot;&gt;42&lt;&#x2f;span&gt;&lt;span class=&quot;l-punctuation-delimiter&quot;&gt;;&lt;&#x2f;span&gt;&lt;&#x2f;code&gt;:&lt;&#x2f;p&gt;&lt;pre class=&quot;lumis&quot;&gt;&lt;code data-lang=&quot;rust&quot;&gt;&lt;span class=&quot;l-keyword-function&quot;&gt;fn&lt;&#x2f;span&gt; &lt;span class=&quot;l-function&quot;&gt;main&lt;&#x2f;span&gt;&lt;span class=&quot;l-punctuation-bracket&quot;&gt;()&lt;&#x2f;span&gt; &lt;span class=&quot;l-punctuation-bracket&quot;&gt;{&lt;&#x2f;span&gt;
+    &lt;span class=&quot;l-keyword-exception&quot;&gt;println!&lt;&#x2f;span&gt;&lt;span class=&quot;l-punctuation-bracket&quot;&gt;(&lt;&#x2f;span&gt;&lt;span class=&quot;l-string&quot;&gt;&quot;Hello, world!&quot;&lt;&#x2f;span&gt;&lt;span class=&quot;l-punctuation-bracket&quot;&gt;)&lt;&#x2f;span&gt;&lt;span class=&quot;l-punctuation-delimiter&quot;&gt;;&lt;&#x2f;span&gt;
+&lt;span class=&quot;l-punctuation-bracket&quot;&gt;}&lt;&#x2f;span&gt;&lt;&#x2f;code&gt;&lt;&#x2f;pre&gt;</content>
     </entry>
     <entry>
         <title>Untagged</title>

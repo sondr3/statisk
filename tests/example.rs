@@ -176,7 +176,7 @@ fn pages_link_to_the_hashed_assets() {
         .into_iter()
         .filter(|file| file.extension().is_some_and(|ext| ext == "css"))
         .collect();
-    assert_eq!(stylesheets.len(), 2);
+    assert_eq!(stylesheets.len(), 3);
     for stylesheet in stylesheets {
         assert_in_order(&index, &[&format!("href=/{}", stylesheet.display())]);
     }

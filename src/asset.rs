@@ -4,11 +4,11 @@ use std::{
     sync::LazyLock,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use lightningcss::{
     bundler::{Bundler, FileProvider},
     printer::PrinterOptions,
-    stylesheet::ParserOptions,
+    stylesheet::{ParserOptions, StyleSheet},
 };
 use oxc_span::SourceType;
 use parcel_sourcemap::SourceMap;
@@ -16,6 +16,7 @@ use serde::Serialize;
 
 use crate::{
     build_mode::BuildMode,
+    highlight,
     lua::LuaConfig,
     minify,
     utils::{append_extension, digest_filename},
@@ -36,6 +37,8 @@ pub struct Asset {
     #[serde(skip)]
     pub source_map: Option<String>,
 }
+
+pub const HIGHLIGHT_CSS: &str = "highlight.css";
 
 static FP: LazyLock<FileProvider> = LazyLock::new(FileProvider::new);
 
@@ -82,6 +85,34 @@ impl Asset {
             content,
             source_map,
         })
+    }
+
+    pub fn build_highlight(paths: &LuaConfig, mode: BuildMode) -> Result<Option<Self>> {
+        let Some(css) = highlight::stylesheet(&paths.highlight)? else {
+            return Ok(None);
+        };
+        let source_name = HIGHLIGHT_CSS.to_string();
+        let relative = Path::new(HIGHLIGHT_CSS);
+
+        if mode == BuildMode::Normal {
+            return Ok(Some(Self {
+                source_name,
+                build_path: relative.to_owned(),
+                content: css,
+                source_map: None,
+            }));
+        }
+
+        let mut stylesheet = StyleSheet::parse(&css, ParserOptions::default())
+            .map_err(|err| anyhow!("could not parse the highlight theme: {err}"))?;
+        let content = minify::css(&mut stylesheet, &paths.browsers, None)?;
+
+        Ok(Some(Self {
+            source_name,
+            build_path: digest_filename(relative, &content),
+            content,
+            source_map: None,
+        }))
     }
 
     pub fn build_js(path: &Path, paths: &LuaConfig, mode: BuildMode) -> Result<Self> {

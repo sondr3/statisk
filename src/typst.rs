@@ -25,7 +25,7 @@ use typst_kit::{
     packages::SystemPackages,
 };
 
-use crate::{build_mode::BuildMode, lua::LuaStatisk};
+use crate::{build_mode::BuildMode, highlight, lua::LuaStatisk};
 
 #[derive(Clone, Default)]
 pub struct TypstInputs(Dict);
@@ -71,10 +71,11 @@ pub struct TypstContext {
 
 impl TypstContext {
     fn new(input: &str, source: &Path, root: &Path, inputs: &TypstInputs) -> Result<Self> {
-        let library = Library::builder()
+        let mut library = Library::builder()
             .with_inputs(inputs.0.clone())
             .with_features(Features::from_iter(vec![Feature::Html]))
             .build();
+        highlight::install(&mut library);
 
         let vpath = VirtualPath::virtualize(root, source)
             .map_err(|err| anyhow!("{err}"))

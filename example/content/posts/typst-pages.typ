@@ -11,3 +11,12 @@
 #inputs.config.site.title has #inputs.data.links.len() links by
 #inputs.data.author and this is a #if inputs.is_dev [dev] else [production]
 build.
+
+Code is highlighted when it names a language, in blocks and inline, like
+```rust let answer = 42;```:
+
+```rust
+fn main() {
+    println!("Hello, world!");
+}
+```

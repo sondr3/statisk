@@ -4,7 +4,7 @@ use ahash::{HashMap, HashSet};
 use anyhow::{Result, anyhow, bail};
 
 use crate::{
-    asset::{Asset, PublicFile, is_buildable_css_file, is_js},
+    asset::{Asset, HIGHLIGHT_CSS, PublicFile, is_buildable_css_file, is_js},
     build_mode::BuildMode,
     content::{Content, PageSummary},
     ignorer::StatiskIgnore,
@@ -209,6 +209,17 @@ fn asset_paths(assets: &[Asset]) -> HashSet<(&str, &Path)> {
 
 fn collect_assets(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
     let mut assets = collect_css(paths, mode)?;
+    if let Some(highlight) = Asset::build_highlight(paths, mode)? {
+        if assets
+            .iter()
+            .any(|a| a.source_name == highlight.source_name)
+        {
+            bail!(
+                "css/{HIGHLIGHT_CSS} clashes with the stylesheet generated for the highlight theme"
+            );
+        }
+        assets.push(highlight);
+    }
     assets.extend(collect_js(paths, mode)?);
 
     if mode == BuildMode::Normal {
@@ -424,7 +435,7 @@ mod tests {
     use mlua::Lua;
     use tempfile::TempDir;
 
-    use super::{Rebuild, Render, Site, collect_pages};
+    use super::{Rebuild, Render, Site, collect_assets, collect_pages};
     use crate::{
         build_mode::BuildMode,
         content::Content,
@@ -641,6 +652,36 @@ mod tests {
             "both content/blog/about.typ and content/pages/about.typ \
              would be written to 'about/index.html'"
         );
+    }
+
+    #[test]
+    fn highlight_themes_become_a_stylesheet_asset() {
+        let scratch = Scratch::new();
+        let mut config = scratch.config(OUTPUTS);
+        let built = |config: &LuaStatisk, mode| {
+            let assets = collect_assets(&config.config, mode).unwrap();
+            assets
+                .into_iter()
+                .find(|a| a.source_name == "highlight.css")
+        };
+        assert!(built(&config.statisk, BuildMode::Normal).is_none());
+
+        config.statisk.config.highlight.theme = Some("github_light".to_string());
+        config.statisk.config.highlight.dark_theme = Some("github_dark".to_string());
+
+        let dev = built(&config.statisk, BuildMode::Normal).unwrap();
+        assert_eq!(dev.build_path, Path::new("highlight.css"));
+        assert!(dev.content.contains(".l-keyword"), "{}", dev.content);
+        assert!(dev.content.contains("[data-theme=dark] .l-keyword"));
+
+        let production = built(&config.statisk, BuildMode::Optimized).unwrap();
+        assert_ne!(production.build_path, Path::new("highlight.css"));
+        assert!(production.content.contains(".l-keyword"));
+        assert!(production.content.len() < dev.content.len());
+
+        scratch.write("css/highlight.css", "");
+        let error = collect_assets(&config.statisk.config, BuildMode::Normal).unwrap_err();
+        assert!(error.to_string().contains("clashes"), "{error}");
     }
 
     #[test]
