@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Context, Result};
 use globset::{Glob, GlobMatcher, GlobSet, GlobSetBuilder};
 use mlua::{
-    AnyUserData, FromLua, IntoLua, Lua, LuaSerdeExt, Table, UserData, Value,
+    AnyUserData, FromLua, IntoLua, Lua, LuaSerdeExt, MultiValue, Table, UserData, Value,
     prelude::{LuaError, LuaFunction, LuaResult, LuaUserDataMethods, LuaValue},
 };
 use serde::{Deserialize, Serialize};
@@ -93,8 +93,15 @@ pub struct LuaStatisk {
     #[serde(default)]
     pub config: LuaConfig,
     #[serde(skip)]
+    pub data: serde_json::Value,
+    #[serde(skip)]
+    pub modules: Vec<PathBuf>,
+    #[serde(skip)]
     pub outputs: Vec<Output>,
 }
+
+#[derive(Default)]
+struct Modules(Vec<PathBuf>);
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct LuaAuthor {
@@ -160,11 +167,24 @@ impl FromLua for LuaStatisk {
                 .map(|b| b.finalize(&config))
                 .collect::<LuaResult<Vec<_>>>()?;
 
+            let data = match table.get::<LuaValue>("data")? {
+                LuaValue::Nil => serde_json::Value::Object(serde_json::Map::new()),
+                value => lua
+                    .from_value(value)
+                    .map_err(|err| LuaError::runtime(format!("could not read data: {err}")))?,
+            };
+            let modules = lua
+                .app_data_ref::<Modules>()
+                .map(|modules| modules.0.clone())
+                .unwrap_or_default();
+
             let config = config.resolve(&root);
             let config = LuaStatisk {
                 site,
                 author,
                 config,
+                data,
+                modules,
                 outputs,
             };
             Ok(config)
@@ -361,12 +381,33 @@ impl UserData for OutputBuilder {
     }
 }
 
+fn track_modules(lua: &Lua, package: &Table, root: &Path) -> LuaResult<()> {
+    let root = root.to_string_lossy();
+    let path: String = package.get("path")?;
+    package.set("path", format!("{root}/?.lua;{root}/?/init.lua;{path}"))?;
+
+    let searchers: Table = package.get("searchers")?;
+    let search: LuaFunction = searchers.get(2)?;
+    let tracked = lua.create_function(move |lua, name: LuaValue| {
+        let found: MultiValue = search.call(name)?;
+        if let Some(LuaValue::String(path)) = found.get(1)
+            && let Some(mut modules) = lua.app_data_mut::<Modules>()
+        {
+            modules.0.push(PathBuf::from(path.to_string_lossy()));
+        }
+        Ok(found)
+    })?;
+    searchers.set(2, tracked)
+}
+
 pub fn create_lua_context(root: &Path) -> LuaResult<Lua> {
     let lua = Lua::new();
     let package: Table = lua.globals().get("package")?;
     let loaded: Table = package.get("loaded")?;
 
     lua.set_app_data(root.to_owned());
+    lua.set_app_data(Modules::default());
+    track_modules(&lua, &package, root)?;
 
     let statisk_table = lua.create_table()?;
 
@@ -411,6 +452,22 @@ mod tests {
         assert_eq!(config.out_dir, Path::new("/site/build"));
         assert_eq!(config.templates, Path::new("/site/templates/"));
         assert_eq!(config.content, Path::new("/site/content/"));
+    }
+
+    #[test]
+    fn data_defaults_to_empty_and_rejects_functions() {
+        let config = load("").unwrap();
+        assert_eq!(config.data, serde_json::json!({}));
+        assert!(config.modules.is_empty());
+
+        let config = load(r#"data = { links = { "a", "b" }, nested = { n = 1 } }"#).unwrap();
+        assert_eq!(
+            config.data,
+            serde_json::json!({ "links": ["a", "b"], "nested": { "n": 1 } })
+        );
+
+        let error = load("data = { f = function() end }").err().unwrap();
+        assert!(error.to_string().contains("could not read data"), "{error}");
     }
 
     #[test]

@@ -84,8 +84,9 @@ the minijinja and `ignore` sources; the binary was not run.
 - [x] **Custom frontmatter:** `extra` holds arbitrary data and is exposed to
       templates and filters. `draft` pages are only built in dev. Unknown
       fields are an error.
-- [ ] **Data files:** `:watch("data/*.json")` exists, but nothing can load data
-      into templates.
+- [x] **Data files:** `data` in `statisk.lua` is exposed to templates, and
+      Lua files it `require`s are watched. JSON and TOML files cannot be
+      loaded yet.
 - [ ] **Feeds:** `PageSummary` has no body or rendered content, so a full-text
       Atom/RSS feed is not possible.
 - [ ] **Typst assets:** only same-directory `_*.typ` files resolve, so there

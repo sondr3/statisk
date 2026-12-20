@@ -639,6 +639,43 @@ mod tests {
     }
 
     #[test]
+    fn data_reaches_templates() {
+        let scratch = Scratch::new();
+        scratch.write(
+            "data/projects.lua",
+            r#"return { { name = "statisk", language = "Rust" } }"#,
+        );
+        scratch.write(
+            "templates/projects.html",
+            "+++\ntitle = \"Projects\"\nslug = \"projects\"\n+++\n\
+             {{ data.author }}:{% for p in data.projects %}{{ p.name }}={{ p.language }}{% endfor %}",
+        );
+
+        let lua = create_lua_context(&scratch.root).unwrap();
+        let config: LuaStatisk = lua
+            .load(
+                r#"
+                local statisk = require("statisk")
+                return {
+                    site = { url = "https://www.example.org", title = "Example" },
+                    data = { author = "Sondre", projects = require("data.projects") },
+                    outputs = { statisk.template("projects.html") },
+                }"#,
+            )
+            .eval()
+            .unwrap();
+        let templates = Templates::new(&config.config.templates).unwrap();
+        let mut site = Site::build(&config, BuildMode::Normal).unwrap();
+        render_site(&config, &templates, BuildMode::Optimized, &mut site).unwrap();
+
+        let output = config.config.out_dir.join("projects/index.html");
+        assert_eq!(
+            std::fs::read_to_string(output).unwrap(),
+            "Sondre:statisk=Rust"
+        );
+    }
+
+    #[test]
     fn unknown_frontmatter_fields_are_an_error() {
         let scratch = Scratch::new();
         scratch.edit(INDEX, "title =", "tags = []\ntitle =");

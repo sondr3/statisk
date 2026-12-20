@@ -80,6 +80,7 @@ pub fn classify(
     config: &LuaConfig,
     ignore: &StatiskIgnore,
     watched: &[GlobSet],
+    modules: &[PathBuf],
     path: &Path,
 ) -> Option<Change> {
     if path.starts_with(&config.out_dir) {
@@ -91,7 +92,7 @@ pub fn classify(
         return None;
     }
 
-    if relative == Path::new("statisk.lua") {
+    if relative == Path::new("statisk.lua") || modules.iter().any(|module| module == path) {
         return Some(Change {
             path: relative.to_path_buf(),
             kind: ChangeKind::Config,
@@ -169,6 +170,21 @@ pub fn watch_roots(config: &LuaStatisk) -> Vec<PathBuf> {
     roots
 }
 
+pub fn module_directories(config: &LuaStatisk, roots: &[PathBuf]) -> Vec<PathBuf> {
+    let root = &config.config.root;
+    let mut directories: Vec<PathBuf> = config
+        .modules
+        .iter()
+        .filter_map(|module| module.parent())
+        .filter(|directory| directory != root && directory.starts_with(root))
+        .filter(|directory| !roots.iter().any(|root| directory.starts_with(root)))
+        .map(Path::to_path_buf)
+        .collect();
+    directories.sort();
+    directories.dedup();
+    directories
+}
+
 pub fn watcher(
     config: &LuaStatisk,
 ) -> Result<(
@@ -178,6 +194,7 @@ pub fn watcher(
     let root = config.config.root.clone();
     let paths = config.config.clone();
     let watched: Vec<GlobSet> = config.outputs.iter().map(|o| o.globs.clone()).collect();
+    let modules = config.modules.clone();
     let ignore = StatiskIgnore::new(&root)?;
     let mut fingerprints = Fingerprints::default();
     fingerprints.seed(&paths);
@@ -197,7 +214,7 @@ pub fn watcher(
                     }
 
                     for path in &event.paths {
-                        if let Some(change) = classify(&paths, &ignore, &watched, path)
+                        if let Some(change) = classify(&paths, &ignore, &watched, &modules, path)
                             && fingerprints.changed(path)
                         {
                             changes.insert(change);
@@ -217,6 +234,9 @@ pub fn watcher(
     for directory in &roots {
         debouncer.watch(directory, RecursiveMode::Recursive)?;
     }
+    for directory in &module_directories(config, &roots) {
+        debouncer.watch(directory, RecursiveMode::NonRecursive)?;
+    }
     Ok((debouncer, rx))
 }
 
@@ -226,7 +246,7 @@ mod tests {
 
     use globset::{Glob, GlobSet, GlobSetBuilder};
 
-    use super::{ChangeKind, Fingerprints, classify, watch_roots};
+    use super::{ChangeKind, Fingerprints, classify, module_directories, watch_roots};
     use crate::{
         ignorer::StatiskIgnore,
         lua::{LuaConfig, LuaStatisk, create_lua_context},
@@ -254,7 +274,7 @@ mod tests {
 
     fn kind(root: &Path, watched: &[GlobSet], path: &str) -> Option<ChangeKind> {
         let ignore = StatiskIgnore::new(root).unwrap();
-        classify(&config(root), &ignore, watched, &root.join(path)).map(|c| c.kind)
+        classify(&config(root), &ignore, watched, &[], &root.join(path)).map(|c| c.kind)
     }
 
     #[test]
@@ -329,8 +349,68 @@ mod tests {
     fn changes_carry_root_relative_paths() {
         let root = Path::new("/site");
         let ignore = StatiskIgnore::new(root).unwrap();
-        let change = classify(&config(root), &ignore, &[], &root.join("css/styles.css")).unwrap();
+        let change = classify(
+            &config(root),
+            &ignore,
+            &[],
+            &[],
+            &root.join("css/styles.css"),
+        )
+        .unwrap();
         assert_eq!(change.path, Path::new("css/styles.css"));
+    }
+
+    #[test]
+    fn required_lua_modules_reload_the_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (module, body) in [
+            ("links.lua", "return {}"),
+            ("data/projects.lua", "return {}"),
+            ("templates/nav.lua", "return {}"),
+            ("data/unused.lua", "return {}"),
+        ] {
+            std::fs::create_dir_all(root.join(module).parent().unwrap()).unwrap();
+            std::fs::write(root.join(module), body).unwrap();
+        }
+
+        let lua = create_lua_context(root).unwrap();
+        let config: LuaStatisk = lua
+            .load(
+                r#"
+                return {
+                    site = { url = "https://www.example.org", title = "Example" },
+                    data = {
+                        links = require("links"),
+                        projects = require("data.projects"),
+                        nav = require("templates.nav"),
+                    },
+                }"#,
+            )
+            .eval()
+            .unwrap();
+
+        let ignore = StatiskIgnore::new(root).unwrap();
+        for (path, expected) in [
+            ("links.lua", Some(ChangeKind::Config)),
+            ("data/projects.lua", Some(ChangeKind::Config)),
+            ("templates/nav.lua", Some(ChangeKind::Config)),
+            ("data/unused.lua", None),
+        ] {
+            let change = classify(
+                &config.config,
+                &ignore,
+                &[],
+                &config.modules,
+                &root.join(path),
+            );
+            assert_eq!(change.map(|c| c.kind), expected, "{path}");
+        }
+
+        assert_eq!(
+            module_directories(&config, &watch_roots(&config)),
+            [root.join("data")]
+        );
     }
 
     #[test]

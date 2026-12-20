@@ -98,6 +98,22 @@ what `outputs` lists is written:
 - `:filter(function(page) ... end)` selects which pages the template sees in
   `pages`.
 
+`data` is a table of your own that templates read as `data`:
+
+```lua
+return {
+    data = {
+        links = { "https://github.com/sondr3" },
+        projects = require("data.projects"),
+    },
+}
+```
+
+`require` finds Lua files relative to the site root, so `data.projects` is
+`data/projects.lua`, which returns a table. In `statisk dev`, a change to a
+required file reloads the configuration. `data` can hold strings, numbers,
+booleans and tables, but not functions.
+
 ## Pages
 
 A template in `templates/` starts with TOML frontmatter:
@@ -156,6 +172,7 @@ HTML and XML templates; use `|safe` for trusted HTML.
 | `canonical_url` | the page's absolute URL |
 | `pages` | every page: its frontmatter plus `url`, `canonical_url`, `out_path`, `dir` and `kind` |
 | `config` | `site`, `author` and `config` from `statisk.lua` |
+| `data` | `data` from `statisk.lua` |
 | `is_dev` | true in `statisk dev` |
 | `get_asset('styles.css')` | the built path of an asset, hashed in production |
 

@@ -113,6 +113,7 @@ pub fn create_base_context(mode: BuildMode, config: &LuaStatisk, site: &Site) ->
         is_dev => matches!(mode, BuildMode::Normal),
         assets => Serde(&site.assets),
         config => Serde(config),
+        data => Serde(&config.data),
     }
 }
 
