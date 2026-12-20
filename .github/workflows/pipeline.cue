@@ -107,7 +107,6 @@ githubactions.#Workflow & {
 					target: [
 						"x86_64-unknown-linux-gnu",
 						"x86_64-unknown-linux-musl",
-						"x86_64-apple-darwin",
 						"aarch64-apple-darwin",
 					]
 					include: [
@@ -122,13 +121,8 @@ githubactions.#Workflow & {
 							name:   "statisk-x86_64-unknown-linux-musl.tar.gz"
 						},
 						{
-							target: "x86_64-apple-darwin"
-							os:     "macos-latest"
-							name:   "statisk-x86_64-apple-darwin.tar.gz"
-						},
-						{
 							target: "aarch64-apple-darwin"
-							os:     "macos-14"
+							os:     "macos-latest"
 							name:   "statisk-aarch64-apple-darwin.tar.gz"
 						},
 					]
@@ -186,7 +180,6 @@ githubactions.#Workflow & {
 				for artifact in [
 					"statisk-x86_64-unknown-linux-gnu.tar.gz",
 					"statisk-x86_64-unknown-linux-musl.tar.gz",
-					"statisk-x86_64-apple-darwin.tar.gz",
 					"statisk-aarch64-apple-darwin.tar.gz",
 				] {
 					name: "Download \(artifact)"
@@ -202,7 +195,6 @@ githubactions.#Workflow & {
 					with: {
 						body_path: "CHANGELOG.md"
 						files: """
-							statisk-x86_64-apple-darwin.tar.gz
 							statisk-aarch64-apple-darwin.tar.gz
 							statisk-x86_64-unknown-linux-gnu.tar.gz
 							statisk-x86_64-unknown-linux-musl.tar.gz
