@@ -1,3 +1,15 @@
+## v0.4.1
+> 2026-12-20
+
+## Summary
+
+Fixes for the release pipeline.
+
+### Commits
+- [[`28d7166`](https://github.com/sondr3/statisk/commit/28d7166)] Find the assets directory from the build directory in build.rs
+- [[`4e2f831`](https://github.com/sondr3/statisk/commit/4e2f831)] Only build macOS release binaries for aarch64
+- [[`d2920f7`](https://github.com/sondr3/statisk/commit/d2920f7)] Fix commit links in older changelog entries
+
 ## v0.4.0
 > 2026-12-20
 
