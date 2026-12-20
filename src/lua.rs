@@ -14,7 +14,7 @@ use mlua::{
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::{content::PageSummary, utils::slugify};
+use crate::{content::PageSummary, minify, utils::slugify};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct LuaSiteConfig {
@@ -46,6 +46,8 @@ pub struct LuaConfig {
     pub css: PathBuf,
     pub js: PathBuf,
     pub content: PathBuf,
+    pub browsers: Vec<String>,
+    pub source_maps: bool,
 }
 
 impl FromLua for LuaConfig {
@@ -70,6 +72,8 @@ impl Default for LuaConfig {
             css: PathBuf::from("css/"),
             js: PathBuf::from("js/"),
             content: PathBuf::from("content/"),
+            browsers: vec!["> .5% and last 5 versions".to_string()],
+            source_maps: false,
         }
     }
 }
@@ -84,6 +88,8 @@ impl LuaConfig {
             css: root.join(self.css),
             js: root.join(self.js),
             content: root.join(self.content),
+            browsers: self.browsers,
+            source_maps: self.source_maps,
         }
     }
 }
@@ -160,7 +166,13 @@ impl FromLua for LuaStatisk {
             let root = lua.app_data_ref::<PathBuf>().context("no root set")?;
             let site: LuaSiteConfig = table.get("site")?;
             let author: Option<LuaAuthor> = table.get("author")?;
-            let config: LuaConfig = table.get("config").unwrap_or_default();
+            let config = match table.get::<LuaValue>("config")? {
+                LuaValue::Nil => LuaConfig::default(),
+                value => lua
+                    .from_value(value)
+                    .map_err(|err| LuaError::runtime(format!("could not read config: {err}")))?,
+            };
+            minify::targets(&config.browsers)?;
 
             let outputs: Option<Vec<OutputBuilder>> = table.get("outputs")?;
             let outputs = outputs
@@ -517,6 +529,33 @@ mod tests {
         assert_eq!(config.out_dir, Path::new("/site/build"));
         assert_eq!(config.templates, Path::new("/site/templates/"));
         assert_eq!(config.content, Path::new("/site/content/"));
+    }
+
+    #[test]
+    fn browsers_and_source_maps_have_defaults() {
+        let config = load("").unwrap().config;
+        assert_eq!(config.browsers, ["> .5% and last 5 versions"]);
+        assert!(!config.source_maps);
+
+        let config =
+            load(r#"config = { browsers = { "defaults", "firefox esr" }, source_maps = true }"#)
+                .unwrap()
+                .config;
+        assert_eq!(config.browsers, ["defaults", "firefox esr"]);
+        assert!(config.source_maps);
+    }
+
+    #[test]
+    fn invalid_config_is_an_error() {
+        for (config, expected) in [
+            (r#"browsers = { "netscape 99" }"#, "invalid browsers"),
+            (r#"browsers = "defaults""#, "could not read config"),
+            (r#"source_maps = "yes""#, "could not read config"),
+        ] {
+            let error = load(&format!("config = {{ {config} }}")).unwrap_err();
+            let message = format!("{:#}", anyhow::Error::from(error));
+            assert!(message.contains(expected), "{message}");
+        }
     }
 
     #[test]

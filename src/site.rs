@@ -190,8 +190,13 @@ impl Site {
     fn out_files(&self) -> HashSet<PathBuf> {
         let pages = self.pages.iter().map(|p| p.out_path.clone());
         let assets = self.assets.iter().map(|a| a.build_path.clone());
+        let source_maps = self.assets.iter().filter_map(Asset::source_map_path);
         let public = self.public_files.iter().map(|f| f.dest.clone());
-        pages.chain(assets).chain(public).collect()
+        pages
+            .chain(assets)
+            .chain(source_maps)
+            .chain(public)
+            .collect()
     }
 }
 
@@ -211,6 +216,7 @@ fn collect_assets(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
             source_name: "livereload.js".to_string(),
             build_path: PathBuf::from("livereload.js"),
             content: LIVERELOAD_JS.to_string(),
+            source_map: None,
         });
     }
 
@@ -314,14 +320,14 @@ fn source_files(directory: &Path) -> impl Iterator<Item = PathBuf> {
 fn collect_css(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
     source_files(&paths.css)
         .filter(|f| is_buildable_css_file(f))
-        .map(|f| Asset::build_css(&f, &paths.css, mode))
+        .map(|f| Asset::build_css(&f, paths, mode))
         .collect()
 }
 
 fn collect_js(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
     source_files(&paths.js)
         .filter(|f| is_js(f))
-        .map(|f| Asset::build_js(&f, &paths.js, mode))
+        .map(|f| Asset::build_js(&f, paths, mode))
         .collect()
 }
 

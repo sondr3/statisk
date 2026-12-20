@@ -269,6 +269,7 @@ mod tests {
             css: root.join("css"),
             js: root.join("js"),
             content: root.join("content"),
+            ..LuaConfig::default()
         }
     }
 

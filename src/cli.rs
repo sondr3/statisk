@@ -31,6 +31,10 @@ pub enum Cmds {
     Build,
     /// Build for production and serve the result
     Serve,
+    /// Build for production without writing anything
+    Check,
+    /// Remove the output directory
+    Clean,
     /// Print completions
     Completion {
         /// Shell to generate completion for

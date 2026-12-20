@@ -13,6 +13,8 @@ M.author = {
 
 M.config = {
     out_dir = "_dist",
+    browsers = { "defaults" },
+    source_maps = true,
 }
 
 M.data = {

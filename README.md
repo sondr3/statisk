@@ -41,6 +41,8 @@ statisk [dir]          # same as `statisk dev`
 statisk dev [dir]      # build, serve on http://localhost:3000 and rebuild on changes
 statisk build [dir]    # production build: minified, hashed assets, .gz/.br/.zst
 statisk serve [dir]    # production build, then serve it
+statisk check [dir]    # production build that writes nothing, fails on errors
+statisk clean [dir]    # remove the output directory
 statisk completion fish
 ```
 
@@ -86,8 +88,18 @@ return {
 }
 ```
 
-`config` can also set `templates`, `public`, `css`, `js` and `content`. Only
-what `outputs` lists is written:
+`config` can also set `templates`, `public`, `css`, `js` and `content`, and
+two options for production builds:
+
+- `browsers` is a list of [browserslist](https://browsersl.ist) queries that
+  decides which CSS syntax is lowered and which vendor prefixes are added. It
+  defaults to `{ "> .5% and last 5 versions" }`. JavaScript is minified but
+  not transpiled.
+- `source_maps = true` writes a `.map` file next to every stylesheet and
+  script, with the sources embedded, and links it from the asset. It is off by
+  default.
+
+Only what `outputs` lists is written:
 
 - `statisk.copy(glob)` copies files, relative to the site root. A file lands
   relative to the literal start of the glob, so `public/robots.txt` becomes

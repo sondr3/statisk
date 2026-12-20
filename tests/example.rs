@@ -28,7 +28,7 @@ fn files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn build() -> Built {
+fn copy_example() -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     let example = example_dir();
     for file in files(&example) {
@@ -39,10 +39,13 @@ fn build() -> Built {
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
         std::fs::copy(example.join(&file), target).unwrap();
     }
+    dir
+}
 
+fn run(command: &str, dir: &Path) {
     let output = Command::new(env!("CARGO_BIN_EXE_statisk"))
-        .arg("build")
-        .arg(dir.path())
+        .arg(command)
+        .arg(dir)
         .output()
         .unwrap();
     assert!(
@@ -51,6 +54,11 @@ fn build() -> Built {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+fn build() -> Built {
+    let dir = copy_example();
+    run("build", dir.path());
 
     let out = dir.path().join("_dist");
     Built { _dir: dir, out }
@@ -349,4 +357,74 @@ fn typst_pages_read_the_configuration_from_sys_inputs() {
         &post,
         &["Example site has 2 links by Test User and this is a production build."],
     );
+}
+
+#[test]
+fn assets_have_source_maps() {
+    let site = build();
+    for (asset, sources, comment) in [
+        (
+            "styles.[hash].css",
+            vec!["css/styles.css", "css/_base.css"],
+            "/*# sourceMappingURL=",
+        ),
+        (
+            "main.[hash].js",
+            vec!["js/main.js"],
+            "//# sourceMappingURL=",
+        ),
+    ] {
+        let path = files(&site.out)
+            .into_iter()
+            .find(|file| without_hash(file) == asset)
+            .unwrap();
+        let name = path.to_string_lossy();
+        let content = site.read(&name);
+        assert_in_order(&content, &[&format!("{comment}{name}.map")]);
+        assert_eq!(site.compressed(&format!("{name}.map")), COMPRESSED);
+
+        let map: serde_json::Value =
+            serde_json::from_str(&site.read(&format!("{name}.map"))).unwrap();
+        let mapped: Vec<&str> = map["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|source| source.as_str().unwrap())
+            .collect();
+        for source in sources {
+            assert!(mapped.contains(&source), "{source} not in {mapped:?}");
+        }
+        assert_eq!(
+            map["sourcesContent"].as_array().unwrap().len(),
+            mapped.len()
+        );
+    }
+}
+
+#[test]
+fn check_writes_nothing() {
+    let dir = copy_example();
+    run("check", dir.path());
+    assert!(!dir.path().join("_dist").exists());
+
+    std::fs::write(dir.path().join("templates/index.html"), "{% if %}").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_statisk"))
+        .arg("check")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!dir.path().join("_dist").exists());
+}
+
+#[test]
+fn clean_removes_the_output_directory() {
+    let dir = copy_example();
+    run("clean", dir.path());
+    run("build", dir.path());
+    assert!(dir.path().join("_dist/index.html").exists());
+
+    run("clean", dir.path());
+    assert!(!dir.path().join("_dist").exists());
+    assert!(dir.path().join("statisk.lua").exists());
 }

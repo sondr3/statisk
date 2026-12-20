@@ -11,7 +11,7 @@ use minijinja::{Value, context, value::Serde};
 use crate::{
     asset::{Asset, PublicFile},
     build_mode::BuildMode,
-    content::{Content, ContentType, PageSummary},
+    content::{Content, ContentType, PageSummary, Rendered},
     lua::{LuaStatisk, OutputId},
     minify::{self},
     site::{Rebuild, Render, Site},
@@ -201,12 +201,16 @@ fn inject_livereload(mut html: String) -> String {
     html
 }
 
-fn write_page(pass: &RenderPass, page: &Content) -> Result<bool> {
-    let rendered = page.render(pass).with_context(|| {
+fn render_page(pass: &RenderPass, page: &Content) -> Result<Rendered> {
+    page.render(pass).with_context(|| {
         let root = &pass.config.config.root;
         let source = page.source.strip_prefix(root).unwrap_or(&page.source);
         format!("failed to render {}", source.display())
-    })?;
+    })
+}
+
+fn write_page(pass: &RenderPass, page: &Content) -> Result<bool> {
+    let rendered = render_page(pass, page)?;
     let is_html = matches!(page.kind, ContentType::HTML | ContentType::Typst);
     write_file(
         &pass.config.config.out_dir.join(&page.out_path),
@@ -220,6 +224,18 @@ fn write_page(pass: &RenderPass, page: &Content) -> Result<bool> {
     Ok(rendered.uses_pages)
 }
 
+pub fn check_site(
+    config: &LuaStatisk,
+    templates: &Templates,
+    mode: BuildMode,
+    site: &Site,
+) -> Result<()> {
+    let pass = RenderPass::new(config, templates, mode, site)?;
+    site.pages
+        .iter()
+        .try_for_each(|page| render_page(&pass, page).map(|_| ()))
+}
+
 pub fn copy_public_files(out: &Path, files: &[PublicFile]) -> Result<()> {
     files
         .iter()
@@ -229,6 +245,9 @@ pub fn copy_public_files(out: &Path, files: &[PublicFile]) -> Result<()> {
 pub fn write_assets(out: &Path, assets: &[Asset]) -> Result<()> {
     for asset in assets {
         write_file(&out.join(&asset.build_path), &asset.content)?;
+        if let (Some(path), Some(source_map)) = (asset.source_map_path(), &asset.source_map) {
+            write_file(&out.join(path), source_map)?;
+        }
     }
 
     Ok(())

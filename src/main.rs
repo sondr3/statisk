@@ -33,8 +33,8 @@ use crate::{
     build_mode::BuildMode,
     cli::{Cmds, Options, print_completion},
     events::Status,
-    lua::{LuaStatisk, create_lua_context},
-    render::{render_rebuild, render_site},
+    lua::{LuaConfig, LuaStatisk, create_lua_context},
+    render::{check_site, render_rebuild, render_site},
     site::{Render, Site},
     templating::Templates,
     watcher::{ChangeKind, ChangeSet, watcher},
@@ -89,6 +89,26 @@ fn reload(root: &Path, mode: BuildMode) -> Result<Reloaded> {
     })
 }
 
+fn clean(config: &LuaConfig) -> Result<()> {
+    let out_dir = &config.out_dir;
+    if !out_dir.exists() {
+        tracing::info!("nothing to clean, {} does not exist", out_dir.display());
+        return Ok(());
+    }
+
+    let resolved = out_dir.canonicalize()?;
+    if config.root.canonicalize()?.starts_with(&resolved) {
+        anyhow::bail!(
+            "refusing to remove {}, it contains the site itself",
+            resolved.display()
+        );
+    }
+
+    std::fs::remove_dir_all(&resolved)?;
+    tracing::info!("removed {}", resolved.display());
+    Ok(())
+}
+
 fn open_browser(url: &str) {
     let mut command = if cfg!(target_os = "macos") {
         Command::new("open")
@@ -134,7 +154,7 @@ async fn main() -> Result<()> {
 
     let mode = match opts.cmd {
         None | Some(Cmds::Dev | Cmds::Completion { .. }) => BuildMode::Normal,
-        Some(Cmds::Build | Cmds::Serve) => BuildMode::Optimized,
+        Some(Cmds::Build | Cmds::Serve | Cmds::Check | Cmds::Clean) => BuildMode::Optimized,
     };
 
     let mut lua = create_lua_context(&root)?;
@@ -143,6 +163,8 @@ async fn main() -> Result<()> {
     match opts.cmd {
         None | Some(Cmds::Dev) => tracing::info!("dev mode engaged..."),
         Some(Cmds::Build | Cmds::Serve) => tracing::info!("building for production..."),
+        Some(Cmds::Check) => tracing::info!("checking the production build..."),
+        Some(Cmds::Clean) => return clean(&config.config),
         Some(Cmds::Completion { .. }) => unreachable!(),
     }
 
@@ -151,6 +173,15 @@ async fn main() -> Result<()> {
     let (tx, _) = watch::channel(Status::default());
     let mut templates = Templates::new(&config.config.templates)?;
     let mut site = Site::build(&config, mode)?;
+    if matches!(opts.cmd, Some(Cmds::Check)) {
+        check_site(&config, &templates, mode, &site)?;
+        tracing::info!(
+            "Checked {} pages in {:?}ms",
+            site.pages.len(),
+            now.elapsed().as_millis()
+        );
+        return Ok(());
+    }
     render_site(&config, &templates, mode, &mut site)?;
     tracing::info!(
         "Built {} pages in {:?}ms",
