@@ -39,6 +39,18 @@ impl StatiskIgnore {
             .map(move |f| f.strip_prefix(root).unwrap().to_owned())
     }
 
+    pub fn copy_walker(root: &Path, out_dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+        let out_dir = out_dir.to_owned();
+        WalkBuilder::new(root)
+            .hidden(false)
+            .add_custom_ignore_filename(".statiskignore")
+            .filter_entry(move |e| e.file_name() != ".git" && e.path() != out_dir)
+            .build()
+            .filter_map(Result::ok)
+            .map(ignore::DirEntry::into_path)
+            .filter(|f| f.is_file())
+    }
+
     pub fn walk_dir(directory: &Path) -> impl Iterator<Item = PathBuf> {
         WalkDir::new(directory)
             .into_iter()

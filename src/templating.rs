@@ -21,7 +21,7 @@ use crate::{
     content::PageSummary,
     lua::LuaStatisk,
     site::Site,
-    utils::{filename, find_files, is_file, unprefixed_parent},
+    utils::{find_files, is_file, unprefixed_parent},
 };
 
 pub fn is_page(path: &Path) -> bool {
@@ -48,13 +48,12 @@ fn get_asset(state: &State, name: &str) -> Option<Value> {
             .is_ok_and(|n| n.as_str() == Some(name))
     })?;
 
-    let path = asset.get_attr("build_path").ok()?;
-    let filename = filename(path.to_string());
-    Some(filename.into())
+    asset.get_attr("build_path").ok()
 }
 
 #[derive(Debug)]
 pub struct Template {
+    pub name: String,
     pub content: String,
 }
 
@@ -162,7 +161,12 @@ impl Templates {
         let tmpl_path = TemplatePath(dir, name);
 
         if is_template(path) {
-            let template = Template { content };
+            let name = path
+                .strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .to_string();
+            let template = Template { name, content };
             self.templates.insert(tmpl_path, template);
         }
 
@@ -175,8 +179,14 @@ impl Templates {
             .get(path)
             .ok_or_else(|| anyhow!("Could not find template"))?;
 
-        let template = self.environment.template_from_str(&template.content)?;
-        template.render(context).context("Could not render")
+        self.render_named(&template.name, &template.content, context)
+    }
+
+    pub fn render_named(&self, name: &str, source: &str, context: Value) -> Result<String> {
+        let template = self.environment.template_from_named_str(name, source)?;
+        template
+            .render(context)
+            .with_context(|| format!("Could not render {name}"))
     }
 }
 
@@ -184,9 +194,9 @@ impl Templates {
 mod tests {
     use std::{path::Path, sync::atomic::Ordering};
 
-    use minijinja::{Environment, context};
+    use minijinja::{Environment, Value, context};
 
-    use super::{TrackedPages, is_page, is_partial, is_template};
+    use super::{Templates, TrackedPages, is_page, is_partial, is_template};
 
     fn reads_pages(source: &str) -> bool {
         let (pages, used) = TrackedPages::wrap(&[]);
@@ -205,6 +215,29 @@ mod tests {
         assert!(reads_pages("{{ pages | length }}"));
         assert!(reads_pages("{{ pages[0] }}"));
         assert!(reads_pages("{{ pages }}"));
+    }
+
+    #[test]
+    fn templates_escape_by_extension() {
+        let scratch = tempfile::tempdir().unwrap();
+        let templates = Templates::new(scratch.path()).unwrap();
+        let context = || {
+            context! {
+                text => "Tom & Jerry",
+                html => Value::from_safe_string("<b>bold</b>".to_string()),
+            }
+        };
+
+        for (name, expected) in [
+            ("index.html", "Tom &amp; Jerry <b>bold</b>"),
+            ("sitemap.xml", "Tom &amp; Jerry <b>bold</b>"),
+            ("robots.txt", "Tom & Jerry <b>bold</b>"),
+        ] {
+            let output = templates
+                .render_named(name, "{{ text }} {{ html }}", context())
+                .unwrap();
+            assert_eq!(output, expected, "{name}");
+        }
     }
 
     #[test]

@@ -92,15 +92,12 @@ fn write_page(
 pub fn copy_public_files(out: &Path, files: &[PublicFile]) -> Result<()> {
     files
         .iter()
-        .try_for_each(|f| copy_file(out, &f.prefix, &f.path))
+        .try_for_each(|f| copy_file(&f.path, &out.join(&f.dest)))
 }
 
 pub fn write_assets(out: &Path, assets: &[Asset]) -> Result<()> {
     for asset in assets {
-        write_file(
-            &out.join(asset.build_path.file_name().unwrap()),
-            &asset.content,
-        )?;
+        write_file(&out.join(&asset.build_path), &asset.content)?;
     }
 
     Ok(())

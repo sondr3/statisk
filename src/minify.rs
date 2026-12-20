@@ -16,10 +16,14 @@ pub fn html(content: &str) -> Vec<u8> {
     minify_str(content, None)
 }
 
-pub fn js(content: &str, kind: Option<SourceType>) -> String {
+pub fn js(content: &str, kind: Option<SourceType>) -> Result<String> {
     let allocator = Allocator::default();
     let source_type = kind.unwrap_or(SourceType::cjs());
     let ret = Parser::new(&allocator, content, source_type).parse();
+    if ret.fatal_error || ret.diagnostics.has_errors() {
+        let errors: Vec<String> = ret.diagnostics.errors().map(ToString::to_string).collect();
+        anyhow::bail!("{}", errors.join("; "));
+    }
     let mut program = ret.program;
     let options = MinifierOptions {
         mangle: Some(MangleOptions::default()),
@@ -27,11 +31,11 @@ pub fn js(content: &str, kind: Option<SourceType>) -> String {
         mangle_properties: None,
     };
     let ret = Minifier::new(options).minify(&allocator, &mut program);
-    Codegen::new()
+    Ok(Codegen::new()
         .with_options(CodegenOptions::minify())
         .with_scoping(ret.scoping)
         .build(&program)
-        .code
+        .code)
 }
 
 pub fn css(content: &str) -> Result<String> {

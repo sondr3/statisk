@@ -56,14 +56,9 @@ where
         .map(|f| f.path().to_owned())
 }
 
-pub fn copy_file(root: impl AsRef<Path>, prefix: &str, entry: impl Into<PathBuf>) -> Result<()> {
-    let path = entry.into();
-    let filename = path.strip_prefix(prefix)?;
-
-    let file: PathBuf = [root.as_ref(), filename].into_iter().collect();
-
-    std::fs::create_dir_all(file.parent().unwrap())?;
-    std::fs::copy(path, file)?;
+pub fn copy_file(source: &Path, dest: &Path) -> Result<()> {
+    std::fs::create_dir_all(dest.parent().unwrap())?;
+    std::fs::copy(source, dest)?;
 
     Ok(())
 }
@@ -83,13 +78,6 @@ pub fn digest_filename(filename: &Path, content: &str) -> PathBuf {
 
     let path = PathBuf::from(filename).with_extension(hash);
     append_extension(&path, extension)
-}
-
-pub fn filename(path: impl Into<PathBuf>) -> String {
-    path.into().file_name().map_or_else(
-        || panic!("No filename found"),
-        |name| name.to_string_lossy().to_string(),
-    )
 }
 
 pub fn _extension(path: &Path) -> String {

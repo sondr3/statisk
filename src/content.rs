@@ -3,7 +3,7 @@ use std::{
     sync::atomic::Ordering,
 };
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use jiff::civil::Date;
 use minijinja::{
     context,
@@ -195,8 +195,12 @@ impl Content {
         let output = if self.kind == ContentType::Typst {
             templates.render_template(&self.layout(), context)?
         } else {
-            let template = templates.environment.template_from_str(&self.body)?;
-            template.render(context).context("Could not render")?
+            let name = self
+                .source
+                .strip_prefix(&config.config.templates)
+                .unwrap_or(&self.source)
+                .to_string_lossy();
+            templates.render_named(&name, &self.body, context)?
         };
 
         Ok(Rendered {
@@ -222,7 +226,7 @@ impl Content {
         Ok(context! {
             ..frontmatter_context,
             ..context! {
-                content => content,
+                content => Value::from_safe_string(content),
                 canonical_url => Serde(config.site.url.join(&self.url)?),
             }
         })

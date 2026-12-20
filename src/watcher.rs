@@ -27,6 +27,7 @@ pub enum ChangeKind {
     Content,
     Public,
     Watched,
+    Config,
 }
 
 #[derive(Debug, PartialEq, Eq, Ord, PartialOrd, Hash)]
@@ -88,6 +89,13 @@ pub fn classify(
     let relative = path.strip_prefix(&config.root).ok()?;
     if ignore.is_ignored(path) {
         return None;
+    }
+
+    if relative == Path::new("statisk.lua") {
+        return Some(Change {
+            path: relative.to_path_buf(),
+            kind: ChangeKind::Config,
+        });
     }
 
     let kind = hardcoded_kind(config, path).or_else(|| {
@@ -220,7 +228,8 @@ mod tests {
             ("js/app.mjs", Some(ChangeKind::JS)),
             ("public/robots.txt", Some(ChangeKind::Public)),
             ("templates/sitemap.xml", None),
-            ("statisk.lua", None),
+            ("statisk.lua", Some(ChangeKind::Config)),
+            ("content/statisk.lua", None),
             ("/elsewhere/css/styles.css", None),
         ] {
             assert_eq!(kind(Path::new("/site"), &[], path), expected, "{path}");

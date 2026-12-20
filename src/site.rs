@@ -50,12 +50,12 @@ impl Site {
         if mode == BuildMode::Normal {
             assets.push(Asset {
                 source_name: "livereload.js".to_string(),
-                build_path: paths.out_dir.join(Path::new("livereload.js")),
+                build_path: PathBuf::from("livereload.js"),
                 content: LIVERELOAD_JS.to_string(),
             });
         }
 
-        let public_files = collect_public_files(paths);
+        let public_files = collect_public_files(config)?;
 
         Ok(Self {
             pages,
@@ -76,7 +76,10 @@ impl Site {
         let assets_changed = changeset.has(ChangeKind::JS) || changeset.has(ChangeKind::CSS);
         let all_pages_changed =
             changeset.has(ChangeKind::Content) || changeset.has(ChangeKind::Layout);
-        let public_changed = changeset.has(ChangeKind::Public);
+        let public_changed = changeset.has(ChangeKind::Public)
+            || changeset
+                .paths()
+                .any(|p| config.copy_outputs().any(|o| o.source.is_match(p)));
 
         if !assets_changed && !all_pages_changed && !public_changed {
             return self.rebuild_outputs(config, changeset);
@@ -93,7 +96,7 @@ impl Site {
             if mode == BuildMode::Normal {
                 assets.push(Asset {
                     source_name: "livereload.js".to_string(),
-                    build_path: paths.out_dir.join(Path::new("livereload.js")),
+                    build_path: PathBuf::from("livereload.js"),
                     content: LIVERELOAD_JS.to_string(),
                 });
             }
@@ -110,7 +113,7 @@ impl Site {
         };
 
         let public_files = if public_changed {
-            collect_public_files(paths)
+            collect_public_files(config)?
         } else {
             self.public_files.clone()
         };
@@ -153,6 +156,7 @@ impl Site {
             .collect();
         pages.extend(fresh);
         sort_pages(&mut pages);
+        ensure_unique_out_paths(&pages, &config.config.root)?;
 
         let render = if summaries(&self.pages, config)? == summaries(&pages, config)? {
             Render::Pages { out_paths, stale }
@@ -186,10 +190,31 @@ fn sort_pages(pages: &mut [Content]) {
     pages.sort_by(|a, b| a.out_path.cmp(&b.out_path));
 }
 
+fn ensure_unique_out_paths(pages: &[Content], root: &Path) -> Result<()> {
+    let relative = |page: &Content| {
+        let source = page.source.strip_prefix(root).unwrap_or(&page.source);
+        source.display().to_string()
+    };
+
+    for pair in pages.windows(2) {
+        if pair[0].out_path == pair[1].out_path {
+            bail!(
+                "both {} and {} would be written to '{}'",
+                relative(&pair[0]),
+                relative(&pair[1]),
+                pair[0].out_path.display()
+            );
+        }
+    }
+
+    Ok(())
+}
+
 fn collect_all_pages(config: &LuaStatisk) -> Result<Vec<Content>> {
     let mut pages = collect_content(&config.config)?;
     pages.extend(collect_pages(config)?);
     sort_pages(&mut pages);
+    ensure_unique_out_paths(&pages, &config.config.root)?;
     Ok(pages)
 }
 
@@ -202,14 +227,14 @@ fn source_files(directory: &Path) -> impl Iterator<Item = PathBuf> {
 fn collect_css(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
     source_files(&paths.css)
         .filter(|f| is_buildable_css_file(f))
-        .map(|f| Asset::build_css(&f, mode))
+        .map(|f| Asset::build_css(&f, &paths.css, mode))
         .collect()
 }
 
 fn collect_js(paths: &LuaConfig, mode: BuildMode) -> Result<Vec<Asset>> {
     source_files(&paths.js)
         .filter(|f| is_js(f))
-        .map(|f| Asset::build_js(&f, mode))
+        .map(|f| Asset::build_js(&f, &paths.js, mode))
         .collect()
 }
 
@@ -262,13 +287,30 @@ fn collect_pages_where(
     Ok(pages)
 }
 
-fn collect_public_files(paths: &LuaConfig) -> Vec<PublicFile> {
-    source_files(&paths.public)
-        .map(|f| PublicFile {
-            path: f,
-            prefix: paths.public.display().to_string(),
-        })
-        .collect()
+fn collect_public_files(config: &LuaStatisk) -> Result<Vec<PublicFile>> {
+    let paths = &config.config;
+    let mut files = Vec::new();
+
+    for output in config.copy_outputs() {
+        let base = paths.root.join(&output.base);
+        for path in StatiskIgnore::copy_walker(&base, &paths.out_dir) {
+            let Ok(relative) = path.strip_prefix(&paths.root) else {
+                continue;
+            };
+            if !output.source.is_match(relative) {
+                continue;
+            }
+
+            let dest = path.strip_prefix(&base)?;
+            let dest = match &output.out {
+                Some(out) => Path::new(out).join(dest),
+                None => dest.to_owned(),
+            };
+            files.push(PublicFile { path, dest });
+        }
+    }
+
+    Ok(files)
 }
 
 #[cfg(test)]
@@ -295,7 +337,8 @@ mod tests {
     const OUTPUTS: &str = r#"
         statisk.template("index.html"),
         statisk.template("404.html"),
-        statisk.template("sitemap.xml"):watch("content/pages/*.typ"):watch("data/*.json")
+        statisk.template("sitemap.xml"):watch("content/pages/*.typ"):watch("data/*.json"),
+        statisk.copy("fonts/*")
     "#;
     const INDEX: &str = "templates/index.html";
 
@@ -360,6 +403,12 @@ mod tests {
             let content = std::fs::read_to_string(&file).unwrap();
             assert!(content.contains(from));
             std::fs::write(file, content.replace(from, to)).unwrap();
+        }
+
+        fn write(&self, path: &str, content: &str) {
+            let file = self.root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, content).unwrap();
         }
 
         fn retitle(&self) {
@@ -504,6 +553,62 @@ mod tests {
     }
 
     #[test]
+    fn copy_outputs_select_the_files_to_copy() {
+        let scratch = Scratch::new();
+        scratch.write("public/robots.txt", "");
+        scratch.write("public/.well-known/security.txt", "");
+        scratch.write("CNAME", "");
+
+        for (outputs, expected) in [
+            (
+                r#"statisk.copy("./public/**")"#,
+                paths(&[".well-known/security.txt", "robots.txt"]),
+            ),
+            (
+                r#"statisk.copy("CNAME"):out("meta")"#,
+                paths(&["meta/CNAME"]),
+            ),
+        ] {
+            let config = load_config(&scratch.root, outputs);
+            let site = Site::build(&config, BuildMode::Normal).unwrap();
+            let mut copied: Vec<_> = site.public_files.iter().map(|f| f.dest.clone()).collect();
+            copied.sort();
+            assert_eq!(copied, expected, "{outputs}");
+        }
+    }
+
+    #[test]
+    fn pages_sharing_an_out_path_are_an_error() {
+        let scratch = Scratch::new();
+        let about = std::fs::read_to_string(scratch.root.join("content/pages/about.typ")).unwrap();
+        scratch.write("content/blog/about.typ", &about);
+
+        let config = load_config(&scratch.root, OUTPUTS);
+        let error = Site::build(&config, BuildMode::Normal).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "both content/blog/about.typ and content/pages/about.typ \
+             would be written to 'about/index.html'"
+        );
+    }
+
+    #[test]
+    fn assets_keep_their_directories() {
+        let scratch = Scratch::new();
+        scratch.write("css/styles.css", "");
+        scratch.write("css/print/styles.css", "");
+
+        let config = load_config(&scratch.root, OUTPUTS);
+        let site = Site::build(&config, BuildMode::Normal).unwrap();
+        let mut assets: Vec<_> = site.assets.iter().map(|a| a.build_path.clone()).collect();
+        assets.sort();
+        assert_eq!(
+            assets,
+            paths(&["livereload.js", "print/styles.css", "styles.css"])
+        );
+    }
+
+    #[test]
     fn changes_render_only_the_outputs_they_match() {
         for (path, kind, expected) in [
             (INDEX, ChangeKind::Template, Some(paths(&["index.html"]))),
@@ -513,6 +618,7 @@ mod tests {
                 Some(paths(&["sitemap.xml"])),
             ),
             ("other/file.txt", ChangeKind::Watched, Some(paths(&[]))),
+            ("fonts/inter.woff2", ChangeKind::Watched, None),
             ("content/pages/about.typ", ChangeKind::Content, None),
             ("templates/_base.html", ChangeKind::Layout, None),
             ("css/styles.css", ChangeKind::CSS, None),
@@ -576,8 +682,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(filtered.matches("<url>").count(), 2);
-        assert!(filtered.contains("https://www.example.org/about/"));
-        assert!(filtered.contains("https://www.example.org/other/"));
+        assert!(filtered.contains("www.example.org&#x2f;about&#x2f;"));
+        assert!(filtered.contains("www.example.org&#x2f;other&#x2f;"));
     }
 
     #[test]

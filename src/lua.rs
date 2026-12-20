@@ -124,6 +124,12 @@ impl LuaStatisk {
             .map(|(i, o)| (OutputId(i), o))
     }
 
+    pub fn copy_outputs(&self) -> impl Iterator<Item = &Output> {
+        self.outputs
+            .iter()
+            .filter(|o| matches!(o.kind, OutputKind::Copy))
+    }
+
     pub fn output(&self, id: OutputId) -> &Output {
         &self.outputs[id.0]
     }
@@ -192,6 +198,7 @@ pub enum OutputKind {
 pub struct Output {
     pub kind: OutputKind,
     pub source: GlobMatcher,
+    pub base: PathBuf,
     pub globs: GlobSet,
     pub out: Option<String>,
     pub filter: Option<LuaFunction>,
@@ -236,7 +243,8 @@ impl OutputBuilder {
             OutputKind::Template => Some(config.templates.as_path()),
         };
 
-        let source = self.compile("source", &resolve_path(root, &self.source))?;
+        let resolved = resolve_path(root, &self.source);
+        let source = self.compile("source", &resolved)?;
 
         let mut watcher = GlobSetBuilder::new();
         watcher.add(source.clone());
@@ -258,6 +266,7 @@ impl OutputBuilder {
         Ok(Output {
             kind: self.kind,
             source: source.compile_matcher(),
+            base: glob_base(&resolved),
             globs: watcher.build().context("Failed to build glob set")?,
             out: self.out.clone(),
             filter: self.filter.clone(),
@@ -286,6 +295,16 @@ impl OutputBuilder {
             filter: None,
         }
     }
+}
+
+fn glob_base(glob: &str) -> PathBuf {
+    let mut parts: Vec<&str> = glob.split('/').collect();
+    let literal = parts
+        .iter()
+        .take_while(|part| !part.contains(['*', '?', '[', '{']))
+        .count();
+    parts.truncate(literal.min(parts.len() - 1));
+    parts.iter().collect()
 }
 
 fn resolve_path(base: Option<&Path>, glob: &str) -> String {
