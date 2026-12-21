@@ -32,7 +32,7 @@ githubactions.#Workflow & {
 			steps: [
 				checkout,
 				{
-					uses: "jdx/mise-action@v4"
+					uses: "jdx/mise-action@v5"
 					with: {
 						install:      true
 						cache:        true
@@ -40,7 +40,7 @@ githubactions.#Workflow & {
 					}
 				},
 				{
-					uses: "actions-rust-lang/setup-rust-toolchain@v1"
+					uses: "actions-rust-lang/setup-rust-toolchain@v2"
 					with: cache: false
 				},
 				rustCache,
@@ -82,7 +82,7 @@ githubactions.#Workflow & {
 			steps: [
 				checkout,
 				{
-					uses: "actions-rust-lang/setup-rust-toolchain@v1"
+					uses: "actions-rust-lang/setup-rust-toolchain@v2"
 					with: cache: false
 				},
 				rustCache,
@@ -132,7 +132,7 @@ githubactions.#Workflow & {
 			steps: [
 				checkout,
 				{
-					uses: "actions-rust-lang/setup-rust-toolchain@v1"
+					uses: "actions-rust-lang/setup-rust-toolchain@v2"
 					with: {
 						target: "${{ matrix.target }}"
 						cache:  false
